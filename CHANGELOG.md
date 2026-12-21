@@ -2,6 +2,18 @@
 
 All notable changes to **LocalDive** are documented in this file.
 
+## [1.2.0] - 2026-12-21
+
+### Changed
+- **Rebranded to KarinVox** (formerly LocalDive / KairnVox) with backward-compatibility notes in `MIGRATION.md`.
+- Updated default lightweight offline model pack recommendation to `Qwen3-VL-2B-Instruct` (Q4) + `whisper` `tiny.en`/`base.en` + `espeak-ng`/Piper.
+
+### Added
+- **Voice-to-Action Pipeline (`scripts/karinvox_server.py`):** Full `PTT/VAD Audio -> Offline STT -> Screen+A11y Grounding -> PolicyGate -> InputInjector` loopback endpoint (`POST /api/voice-to-action`) with configurable `auto_execute_low_risk` and strict `DESTRUCTIVE_CONFIRM` / `POINT_ONLY` / `KillSwitch` enforcement.
+- **Compatibility Alias:** `scripts/localdive_server.py` now delegates directly to `scripts/karinvox_server.py`.
+- **Git LFS & Manifest Generator:** Added `.gitattributes` (LFS rules + size budget for weights) and `scripts/generate_manifest.py` to generate real SHA-256 checksums for `models/MANIFEST.sha256.json` during release packaging.
+- **Voice-to-Action Integration Tests:** Added `tests/test_voice_to_action.py` covering end-to-end policy gating, prompt-injection blocking, and offline manifest generation.
+
 ## [1.1.0] - 2026-12-21
 
 ### Changed

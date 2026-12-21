@@ -1282,7 +1282,7 @@
 
     addAuditEntry({
       category: "pipeline",
-      summary: `KairnVox UI initialized (${ipc.isTauri ? "Tauri v2" : "Offline Loopback"}) · POINT_ONLY default`,
+      summary: `KarinVox UI initialized (${ipc.isTauri ? "Tauri v2" : "Offline Loopback"}) · POINT_ONLY default`,
     });
   }
 

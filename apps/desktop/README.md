@@ -1,4 +1,4 @@
-# KairnVox Desktop App (Tauri v2)
+# KarinVox Desktop App (Tauri v2)
 
 A lightweight (`< 50MB`), 100% offline, zero-CDN desktop shell combining:
 - **`command-bar` window:** Frameless, transparent, always-on-top floating bar with mode toggle (`POINT_ONLY` default, `ACT` with confirmation banner), Push-to-Talk waveform indicator, Privacy Curtain toggle, Setup Wizard trigger, and Flight Recorder drawer.

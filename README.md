@@ -1,8 +1,8 @@
-# KairnVox (formerly LocalDive)
+# KarinVox (formerly LocalDive / KairnVox)
 
-**Version:** `v1.1.0` · **License:** MIT OR Apache-2.0 · **Status:** 100% Offline · Zero Telemetry · Air-Gapped Ready
+**Version:** `v1.2.0` · **License:** MIT OR Apache-2.0 · **Status:** 100% Offline · Zero Telemetry · Air-Gapped Ready
 
-KairnVox is a cross-platform, offline-first desktop AI screen-and-voice agent built for **macOS** (`arm64`, `x86_64`), **Windows** (`x64`, `arm64`), and **Linux** (`x86_64`, `aarch64` on X11 and Wayland). All vision grounding, reasoning, speech-to-text (STT), and text-to-speech (TTS) route strictly to local loopback runtimes on `http://127.0.0.1` (`Ollama`, `llama.cpp`, `whisper.cpp`, `faster-whisper`, `Piper`, or `espeak-ng`).
+KarinVox is a cross-platform, offline-first desktop AI screen-and-voice agent built for **macOS** (`arm64`, `x86_64`), **Windows** (`x64`, `arm64`), and **Linux** (`x86_64`, `aarch64` on X11 and Wayland). All vision grounding, reasoning, speech-to-text (STT), and text-to-speech (TTS) route strictly to local loopback runtimes on `http://127.0.0.1` (`Ollama`, `llama.cpp`, `whisper.cpp`, `faster-whisper`, `Piper`, or `espeak-ng`).
 
 ---
 
@@ -61,11 +61,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for locked coordinate normaliza
 
 ## Quick Start & Verification
 
-### 1. Run KairnVox Locally (Real Loopback Server + Offline Voice Self-Test)
-Starts the real loopback server on `http://127.0.0.1:4173/` with live microphone detection (`arecord` / `getUserMedia`), real RMS/peak dBFS + VAD meter, clip playback, in-process offline `faster-whisper` (`base.en`, `local_files_only=True`), and local `Ollama` routing (zero cloud calls, zero fake transcripts):
+### 1. Run KarinVox Locally (Real Loopback Server + Offline Voice-to-Action)
+Starts the real loopback server on `http://127.0.0.1:4173/` with live microphone detection (`arecord` / `getUserMedia`), real RMS/peak dBFS + VAD meter, clip playback, in-process offline `faster-whisper` (`tiny.en`/`base.en`, `local_files_only=True`), and local `Ollama` routing (zero cloud calls, zero fake transcripts). `scripts/localdive_server.py` is kept as a compatibility alias.
 
 ```bash
-python3 scripts/localdive_server.py --port 4173
+python3 scripts/karinvox_server.py --port 4173
 ```
 
 Optional local offline Python packages for STT, screen capture, and X11 input:

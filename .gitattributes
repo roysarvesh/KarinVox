@@ -1,0 +1,8 @@
+# KarinVox Git LFS configuration for optional offline model weight packs.
+# Base desktop installers stay lightweight (<50MB) by keeping large weights decoupled.
+# Size budget: lite pack <= 1.8 GB total (Qwen3-VL-2B Q4 + whisper tiny.en/base.en + Piper voice).
+*.gguf filter=lfs diff=lfs merge=lfs -text
+*.bin filter=lfs diff=lfs merge=lfs -text
+*.onnx filter=lfs diff=lfs merge=lfs -text
+*.safetensors filter=lfs diff=lfs merge=lfs -text
+*.tar.zst filter=lfs diff=lfs merge=lfs -text

@@ -1,6 +1,6 @@
 {
-  "productName": "KairnVox",
-  "version": "1.0.0",
+  "productName": "KarinVox",
+  "version": "1.2.0",
   "identifier": "org.localdive.desktop",
   "build": {
     "frontendDist": "../"
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "command-bar",
-        "title": "KairnVox Command Bar",
+        "title": "KarinVox Command Bar",
         "url": "index.html?window=command-bar",
         "width": 860,
         "height": 290,
