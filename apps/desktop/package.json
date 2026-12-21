@@ -1,6 +1,6 @@
 {
   "name": "localdive-desktop",
-  "version": "1.3.0",
+  "version": "1.6.0",
   "private": true,
   "description": "LocalDive 100% offline Tauri v2 desktop shell and transparent Ghost Preview overlay UI.",
   "license": "MIT OR Apache-2.0",

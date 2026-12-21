@@ -1,6 +1,6 @@
 # KarinVox (formerly LocalDive / KairnVox)
 
-**Version:** `v1.3.0` · **License:** MIT OR Apache-2.0 · **Status:** 100% Offline · Zero Telemetry · Air-Gapped Ready
+**Version:** `v1.6.0` · **License:** MIT OR Apache-2.0 · **Status:** 100% Offline · Zero Telemetry · Air-Gapped Ready
 
 KarinVox is a cross-platform, offline-first desktop AI screen-and-voice agent built for **macOS** (`arm64`, `x86_64`), **Windows** (`x64`, `arm64`), and **Linux** (`x86_64`, `aarch64` on X11 and Wayland). All vision grounding, reasoning, speech-to-text (STT), and text-to-speech (TTS) route strictly to local loopback runtimes on `http://127.0.0.1` (`Ollama`, `llama.cpp`, `whisper.cpp`, `faster-whisper`, `Piper`, or `espeak-ng`).
 
@@ -18,6 +18,8 @@ KarinVox is a cross-platform, offline-first desktop AI screen-and-voice agent bu
 - **Two-Tier Hybrid Grounding:** Routes to local VLM (`Ollama` / `llama.cpp`) on capable GPUs, automatically falls back to OS Accessibility trees (`AXUIElement` / `UIAutomation` / `AT-SPI2`) on low-VRAM/CPU machines, and fuses overlapping detections (`IoU >= 0.30`) when VLM confidence `< 0.72`.
 - **Smart 8×8 Tile Frame-Diffing:** Emits screen frames only when pixel delta meets threshold (`>= 2.5%`) or on forced PTT triggers.
 - **Offline Model Pack Manifest & Hardware Advisor:** Decouples heavy model weights (`eco-cpu`, `balanced-8gb`, `pro-16gb`) verified with SHA-256 checksums so base installers stay `< 50MB`.
+- **One-Click Command Reset (`New` / `Ctrl+N`):** Clears the current command, transcript, and overlay in one click so you can immediately issue a follow-up command on the active app or switch to a new app.
+- **Zero-Lag Voice Pipeline:** Non-blocking `select()`/`os.read()` audio capture with `parecord` fallback (`<150ms` stop latency), `0.75s` trailing-silence VAD auto-stop, and pre-warmed `faster-whisper` `tiny.en` (`beam_size=1`, `local_files_only=True`).
 - **Local-Only Session Flight Recorder:** Append-only, SHA-256 hash-chained audit log at `~/.localdive/audit.jsonl` with zero telemetry.
 
 ---
@@ -74,6 +76,12 @@ python3 apps/native/karinvox_app.py --self-test
 ```
 
 Desktop menu entry: [packaging/karinvox.desktop](packaging/karinvox.desktop). Full native guide: [apps/native/README.md](apps/native/README.md).
+
+### Cross-OS Supported Applications (`264` Curated + Live OS Discovery)
+- **Linux / Ubuntu (`97` curated + live APT, Snap, Flatpak & `$PATH` discovery):** Chrome, Firefox, Brave, VS Code, WhatsApp (`whatsapp-linux-app` / `whatsie` / `zapzap`), Telegram, Slack, Discord, Zoom, LibreOffice, Files/Nautilus, Terminal, Calculator, OBS, VLC, Spotify, Blender, GIMP, etc.
+- **Windows (`72` curated + Start Menu, Registry `App Paths` & `Get-StartApps`):** Edge, Chrome, Firefox, WhatsApp, Teams, Outlook, Word, Excel, PowerPoint, VS Code, Notepad, File Explorer, Windows Terminal, PowerShell, Calculator, Task Manager, Settings, etc.
+- **macOS (`69` curated + `/Applications`, `/System/Applications` & `~/Applications`):** Safari, Chrome, Arc, WhatsApp, Messages, FaceTime, Notes, Reminders, Finder, Terminal, iTerm2, Xcode, VS Code, Slack, Spotify, etc.
+- **Web Shortcuts (`26` bare-hostname shortcuts):** YouTube, Gmail, GitHub, Google Drive/Docs/Sheets/Maps, ChatGPT, Claude, Gemini, WhatsApp Web (`"open whatsapp web"`), etc. *(Installed native desktop apps always take priority over web shortcuts—e.g. `"open whatsapp"` launches the installed native WhatsApp app.)*
 
 ### 1b. Optional Loopback Companion Server (Legacy Browser Preview)
 Starts the real loopback server on `http://127.0.0.1:4173/` with live microphone detection (`arecord` / `getUserMedia`), real RMS/peak dBFS + VAD meter, clip playback, in-process offline `faster-whisper` (`tiny.en`/`base.en`, `local_files_only=True`), and local `Ollama` routing (zero cloud calls, zero fake transcripts). `scripts/localdive_server.py` is kept as a compatibility alias.

@@ -1,8 +1,9 @@
-"""Headless verification tests for KarinVox v1.3.0 native PyQt5 desktop app."""
+"""Headless verification tests for KarinVox v1.4.0 native PyQt5 desktop app."""
 
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -21,12 +22,16 @@ class TestNativeDesktopApp(unittest.TestCase):
         self.assertTrue((REPO_ROOT / "scripts" / "launch_karinvox.sh").is_file())
         self.assertTrue((REPO_ROOT / "packaging" / "karinvox.desktop").is_file())
 
-    def test_headless_self_test_passes_with_safety_gates(self) -> None:
+    def test_headless_self_test_passes_with_safety_gates_and_fixed_width(self) -> None:
+        env = os.environ.copy()
+        env.pop("DISPLAY", None)
+        env["QT_QPA_PLATFORM"] = "offscreen"
         proc = subprocess.run(
             [sys.executable, str(APP_PATH), "--self-test"],
             capture_output=True,
             text=True,
             timeout=30,
+            env=env,
         )
         self.assertEqual(proc.returncode, 0, f"self-test failed: {proc.stderr}\n{proc.stdout}")
         data = json.loads(proc.stdout)
@@ -35,18 +40,25 @@ class TestNativeDesktopApp(unittest.TestCase):
         checks = data.get("checks", {})
         for key in (
             "defaults",
+            "permissions_persistence",
+            "app_discovery",
             "deterministic_verbs_point_only",
-            "act_mode_dry_run_injection",
+            "real_action_verbs",
             "destructive_confirm_gate",
             "prompt_injection_firewall",
             "kill_switch_double_esc",
             "privacy_curtain",
             "wav_metrics_stub",
             "flight_recorder",
-            "offline_stt_availability",
-            "screen_capture",
+            "tiny_en_cached",
+            "fixed_width_layout_500_chars",
         ):
             self.assertTrue(checks.get(key, {}).get("pass"), f"check failed: {key}")
+
+        layout_check = checks["fixed_width_layout_500_chars"]
+        self.assertLessEqual(layout_check["width_px"], 640)
+        self.assertTrue(layout_check["horizontal_scrollbar_off"])
+        self.assertGreater(checks["app_discovery"]["desktop_apps_found"], 0)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,39 @@
 
 All notable changes to **LocalDive** are documented in this file.
 
+## [1.6.0] - 2026-12-21
+
+### Fixed
+- **Responsive `Speak` / Record Audio (`apps/native/core_engine.py`):** Replaced blocking `proc.stdout.read()` in `record_until_silence` with non-blocking `select.select(..., 0.10)` + `os.read()` and added `parecord` fallback so starting/stopping never stalls (`< 150ms` interrupt latency).
+
+### Added
+- **`New` / Command Reset (`apps/native/karinvox_app.py`, `Ctrl+N`):** One-click reset clearing the current command, transcript, output, and overlay so follow-up commands on the active or a new app start cleanly.
+- **Latency Optimization:** Reduced trailing silence VAD to `0.75s` and set `beam_size=1, vad_filter=False` on already-VAD-trimmed clips.
+- **Sequential Cross-OS E2E Suite (`tests/test_sequential_e2e_v16.py`):** Tests multi-turn sequential workflows, `<1ms` local verb parsing, `<150ms` stalled-mic interrupt, and cross-OS execution across Linux, Windows, and macOS.
+
+## [1.5.0] - 2026-12-21
+
+### Added
+- **Cross-OS App Catalog & Dynamic Discovery (`apps/native/app_catalog.py`):** 96 curated Linux/Ubuntu apps (live APT + Snap + Flatpak + `$PATH` discovery), 72 Windows apps (Start Menu + Registry + `Get-StartApps`), 69 macOS apps (`/Applications` + Utilities + `~/Applications`), and 26 bare-hostname web shortcuts with Whisper-resilient fuzzy/phonetic matching (including exact tie-break fix for `"code"` → Visual Studio Code).
+- **Compound Multi-Step Commands (`apps/native/core_engine.py`):** Supports `"open chrome and search weather"`, `"open youtube and search lofi"`, `"open <app> and type <text>"`, `"go to <site>"`, and cross-OS `open` / `close` dispatch. Enforces `DESTRUCTIVE_CONFIRM` on the entire compound command if any sub-step is destructive.
+- **Cross-OS Turnkey Installers & Packaging:** Added `installers/install_linux.sh`, `installers/install_macos.sh`, `installers/install_windows.ps1`, `packaging/karinvox.spec`, and `tests/test_app_catalog_and_v15.py`.
+
+### Changed
+- **Zero Yellow Box While Acting (`apps/native/karinvox_app.py`):** Cleared the overlay immediately during `open`, `close`, `search`, `type`, `scroll`, `click`, and compound execution (highlight overlay now appears only on explicit `highlight` / `label` commands).
+- **Clean Recording Reset:** Starting voice capture clears stale `overlay`, `prompt_input`, and `output_card` and disables `Run`; finishing displays the spoken transcript once inside `transcript_view` (no duplication into `prompt_input`) and auto-executes.
+- **Auto Act After Permission Grant:** Automatically switches to `ACT` mode when `desktop_app_control` and `auto_execute_voice` are both granted (keeping `POINT_ONLY` default prior to onboarding and preserving all P0 safety gates).
+
+## [1.4.0] - 2026-12-21
+
+### Changed
+- **Production Native UI (`apps/native/karinvox_app.py`):** Locked window width strictly to `640px` with multiline word-wrapped transcript/response card (`ScrollBarAlwaysOff` horizontally) so long spoken sentences never stretch the window off-screen. Removed testing/debug clutter (`LIVE VOICE`, `-- dBFS`, `vadIdle`).
+- **Zero-Lag Offline STT (`apps/native/core_engine.py`):** Switched default STT model to lightweight `faster-whisper` `tiny.en` (`local_files_only=True`, pre-warmed in background `QThread` at launch) with ~1.2s trailing silence VAD auto-stop that immediately executes commands once speech finishes.
+
+### Added
+- **First-Run Permission Onboarding (`PermissionsDialog` & `PermissionsManager`):** Prompts on first launch for Microphone, Desktop App Control, and Screen Observation, persisted to `~/.localdive/settings.json`.
+- **Real Desktop App Discovery & Control (`AppRegistry` & `AppController`):** Scans installed `.desktop` applications and executes real `open <app>`, `close <app>` (gated by `DESTRUCTIVE_CONFIRM`), `search <query> [on <app>]`, `type`, and `scroll`.
+- **Automated Layout & Action Proofs:** Expanded `--self-test` and `tests/test_native_app.py` to assert `width_px <= 640` on a ~500-char transcript in PyQt5 offscreen mode plus `.desktop` app discovery and real action verb gating.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

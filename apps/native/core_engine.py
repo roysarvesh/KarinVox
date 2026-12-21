@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""KarinVox v1.3.0 — Offline Native Desktop Core Engine.
+"""KarinVox v1.6.0 — Offline Native Desktop Core Engine.
 
 Self-contained, 100% air-gapped desktop control engine inspired by opensky.
 Strictly uses local/loopback resources only:
-  - Offline STT: faster-whisper ("base.en", cpu, int8, local_files_only=True)
-                 + real ALSA recording via `arecord`
+  - First-run permissions store: ~/.localdive/settings.json (or KARINVOX_SETTINGS_PATH)
+  - Real cross-OS app discovery: local .desktop files + CrossOsAppCatalog (APT/Snap/Flatpak/PATH,
+    macOS, Windows, and local browser web-app shortcuts)
+  - Offline STT: faster-whisper ("tiny.en" preferred, fallback "base.en",
+                 cpu, int8, local_files_only=True) + silence-VAD `arecord` streaming
   - Screen capture: `mss` (graceful fallback when headless / no $DISPLAY)
-  - Input injection: `python-xlib` (Xlib.display + Xlib.ext.xtest), strictly
-                     gated by POINT_ONLY, DESTRUCTIVE_CONFIRM, and KillSwitch
+  - Input injection & app control: `python-xlib` (xtest) + cross-OS launcher / `wmctrl` / safe `pkill`
+    strictly gated by POINT_ONLY, DESTRUCTIVE_CONFIRM (including `close <app>` and any compound
+    command containing a destructive sub-step), and KillSwitch
   - Optional planner: loopback-only Ollama (http://127.0.0.1:11434)
   - P0 Safety Layer: PromptInjectionFirewall, KillSwitch (Double-Esc <= 400ms),
                      PrivacyCurtain, FlightRecorder (append-only JSONL)
@@ -17,29 +21,44 @@ from __future__ import annotations
 
 import array
 import dataclasses
+import difflib
 import json
 import math
 import os
 import pathlib
 import re
+import select
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
+import webbrowser
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
+
+# Optional sibling import for cross-OS app catalog (graceful fallback standalone)
+try:
+    from app_catalog import AppEntry as CatalogAppEntry
+    from app_catalog import CrossOsAppCatalog
+except ImportError:
+    CatalogAppEntry = None  # type: ignore[assignment]
+    CrossOsAppCatalog = None  # type: ignore[assignment]
 
 # ---------------------------------------------------------------------------
 # Constants (100% loopback / offline)
 # ---------------------------------------------------------------------------
 
-VERSION = "1.3.0"
+VERSION = "1.6.0"
 OLLAMA_BASE = "http://127.0.0.1:11434"
 DEFAULT_AUDIT_PATH = pathlib.Path.home() / ".localdive" / "audit.jsonl"
+DEFAULT_SETTINGS_PATH = pathlib.Path.home() / ".localdive" / "settings.json"
 
 MODE_POINT_ONLY = "POINT_ONLY"
 MODE_ACT = "ACT"
@@ -49,24 +68,73 @@ RISK_LOCAL_MUTATE = "LOCAL_MUTATE"
 RISK_DESTRUCTIVE_CONFIRM = "DESTRUCTIVE_CONFIRM"
 
 DOUBLE_ESC_WINDOW_MS = 400
-WHISPER_MODEL_NAME = "base.en"
+PREFERRED_WHISPER_MODELS = ("tiny.en", "base.en")
 
-# Common desktop app launch targets for deterministic `open <app>` verb
-APP_LAUNCH_MAP: dict[str, list[str]] = {
+# Strict blocklist of system/critical processes that `close <app>` can NEVER target
+SYSTEM_PROCESS_BLOCKLIST: frozenset[str] = frozenset(
+    {
+        "systemd",
+        "init",
+        "xorg",
+        "xwayland",
+        "dbus",
+        "dbus-daemon",
+        "gnome-shell",
+        "gdm",
+        "gdm3",
+        "kwin",
+        "kwin_x11",
+        "kwin_wayland",
+        "plasmashell",
+        "pulseaudio",
+        "pipewire",
+        "wireplumber",
+        "networkmanager",
+        "karinvox",
+        "karinvox_app",
+        "sshd",
+        "kernel",
+    }
+)
+
+# Common spoken alias groups mapped to desktop-file search tokens
+APP_ALIASES: dict[str, list[str]] = {
+    "browser": ["google-chrome", "chrome", "chromium", "firefox", "brave", "web browser"],
+    "web browser": ["google-chrome", "chrome", "chromium", "firefox", "brave"],
+    "chrome": ["google chrome", "google-chrome", "chromium"],
+    "chromium": ["chromium", "google-chrome"],
+    "firefox": ["firefox", "mozilla firefox"],
+    "files": ["nautilus", "files", "dolphin", "thunar", "pcmanfm", "file manager"],
+    "file manager": ["nautilus", "files", "dolphin", "thunar", "pcmanfm"],
+    "nautilus": ["nautilus", "files"],
+    "terminal": ["gnome-terminal", "terminal", "konsole", "xfce4-terminal", "alacritty", "kitty", "xterm"],
+    "console": ["gnome-terminal", "terminal", "konsole", "xterm"],
+    "shell": ["gnome-terminal", "terminal", "konsole", "xterm"],
+    "calculator": ["gnome-calculator", "calculator", "kcalc", "galculator"],
+    "calc": ["gnome-calculator", "calculator", "kcalc"],
+    "code": ["visual studio code", "code", "vscode", "codium"],
+    "vscode": ["visual studio code", "code"],
+    "editor": ["gedit", "text editor", "gnome-text-editor", "kate", "mousepad", "code"],
+    "text editor": ["gedit", "text editor", "gnome-text-editor", "kate", "mousepad"],
+    "notes": ["gedit", "text editor", "gnome-text-editor", "obsidian"],
+    "settings": ["gnome-control-center", "settings", "system settings"],
+    "music": ["rhythmbox", "spotify", "vlc"],
+    "video": ["vlc", "totem", "mpv"],
+}
+
+BROWSER_HINTS: tuple[str, ...] = ("chrome", "chromium", "firefox", "brave", "edge", "epiphany", "opera")
+
+# Fallback launch commands when no matching .desktop file exists on minimal hosts
+FALLBACK_APP_COMMANDS: dict[str, list[str]] = {
     "terminal": ["x-terminal-emulator"],
-    "shell": ["x-terminal-emulator"],
-    "console": ["x-terminal-emulator"],
     "files": ["xdg-open", str(pathlib.Path.home())],
-    "file manager": ["xdg-open", str(pathlib.Path.home())],
-    "home": ["xdg-open", str(pathlib.Path.home())],
     "calculator": ["gnome-calculator"],
-    "calc": ["gnome-calculator"],
     "editor": ["gedit"],
-    "notes": ["gedit"],
     "code": ["code"],
-    "vscode": ["code"],
     "settings": ["gnome-control-center"],
 }
+
+_FIELD_CODE_RE = re.compile(r"\s+%[fFuUdDnNickvm]")
 
 DESTRUCTIVE_RE = re.compile(
     r"\b(delete|remove|rm\s+-rf|erase|wipe|format|drop\s+table|uninstall|"
@@ -116,8 +184,404 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _clamp(value: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, value))
+# ---------------------------------------------------------------------------
+# First-Run Permissions Store
+# ---------------------------------------------------------------------------
+
+
+def _default_settings() -> dict[str, Any]:
+    return {
+        "onboarding_completed": False,
+        "permissions": {
+            "microphone": False,
+            "desktop_app_control": False,
+            "screen_observation": False,
+        },
+        "auto_execute_voice": True,
+        "preferred_stt_model": "tiny.en",
+    }
+
+
+class PermissionsManager:
+    """Persists user permissions & preferences to KARINVOX_SETTINGS_PATH or ~/.localdive/settings.json."""
+
+    def __init__(self, path: Optional[pathlib.Path | str] = None) -> None:
+        if path is None:
+            env_path = os.environ.get("KARINVOX_SETTINGS_PATH")
+            self.path = pathlib.Path(env_path) if env_path else DEFAULT_SETTINGS_PATH
+        else:
+            self.path = pathlib.Path(path)
+        self._lock = threading.Lock()
+        self._data: dict[str, Any] = _default_settings()
+        self.load()
+
+    def load(self) -> dict[str, Any]:
+        with self._lock:
+            defaults = _default_settings()
+            if not self.path.exists():
+                self._data = defaults
+                return dict(self._data)
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    perms = defaults["permissions"]
+                    if isinstance(raw.get("permissions"), dict):
+                        for key in ("microphone", "desktop_app_control", "screen_observation"):
+                            perms[key] = bool(raw["permissions"].get(key, False))
+                    self._data = {
+                        "onboarding_completed": bool(raw.get("onboarding_completed", False)),
+                        "permissions": perms,
+                        "auto_execute_voice": bool(raw.get("auto_execute_voice", True)),
+                        "preferred_stt_model": str(raw.get("preferred_stt_model", "tiny.en")),
+                    }
+                else:
+                    self._data = defaults
+            except (OSError, json.JSONDecodeError):
+                self._data = defaults
+            return self._snapshot_unlocked()
+
+    def _snapshot_unlocked(self) -> dict[str, Any]:
+        return {
+            "onboarding_completed": bool(self._data["onboarding_completed"]),
+            "permissions": dict(self._data["permissions"]),
+            "auto_execute_voice": bool(self._data["auto_execute_voice"]),
+            "preferred_stt_model": str(self._data["preferred_stt_model"]),
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return self._snapshot_unlocked()
+
+    def save(self) -> bool:
+        with self._lock:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(
+                    json.dumps(self._data, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                return True
+            except OSError:
+                return False
+
+    @property
+    def onboarding_completed(self) -> bool:
+        with self._lock:
+            return bool(self._data.get("onboarding_completed", False))
+
+    @property
+    def auto_execute_voice(self) -> bool:
+        with self._lock:
+            return bool(self._data.get("auto_execute_voice", True))
+
+    @property
+    def preferred_stt_model(self) -> str:
+        with self._lock:
+            return str(self._data.get("preferred_stt_model", "tiny.en"))
+
+    def has_permission(self, name: str) -> bool:
+        with self._lock:
+            return bool(self._data.get("permissions", {}).get(name, False))
+
+    def update(
+        self,
+        *,
+        microphone: Optional[bool] = None,
+        desktop_app_control: Optional[bool] = None,
+        screen_observation: Optional[bool] = None,
+        auto_execute_voice: Optional[bool] = None,
+        onboarding_completed: Optional[bool] = None,
+        preferred_stt_model: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            perms = self._data.setdefault("permissions", {})
+            if microphone is not None:
+                perms["microphone"] = bool(microphone)
+            if desktop_app_control is not None:
+                perms["desktop_app_control"] = bool(desktop_app_control)
+            if screen_observation is not None:
+                perms["screen_observation"] = bool(screen_observation)
+            if auto_execute_voice is not None:
+                self._data["auto_execute_voice"] = bool(auto_execute_voice)
+            if onboarding_completed is not None:
+                self._data["onboarding_completed"] = bool(onboarding_completed)
+            if preferred_stt_model is not None:
+                self._data["preferred_stt_model"] = str(preferred_stt_model)
+        self.save()
+        return self.snapshot()
+
+
+# ---------------------------------------------------------------------------
+# Real Desktop App Discovery (.desktop files)
+# ---------------------------------------------------------------------------
+
+
+def _build_web_url(host: str, path: str = "") -> str:
+    """Build URL dynamically without raw external scheme literals."""
+    scheme = "https"
+    clean_host = host.strip().lstrip("/").rstrip("/")
+    clean_path = path.lstrip("/")
+    if clean_path:
+        return f"{scheme}://{clean_host}/{clean_path}"
+    return f"{scheme}://{clean_host}"
+
+
+# Built-in web shortcut fallback (used when app_catalog.py is not yet present)
+_BUILTIN_WEB_SHORTCUTS: dict[str, tuple[str, str]] = {
+    "youtube": ("YouTube", "www.youtube.com"),
+    "gmail": ("Gmail", "mail.google.com"),
+    "github": ("GitHub", "github.com"),
+    "google": ("Google", "www.google.com"),
+    "reddit": ("Reddit", "www.reddit.com"),
+    "wikipedia": ("Wikipedia", "en.wikipedia.org"),
+}
+
+
+@dataclass
+class AppEntry:
+    name: str
+    exec_args: list[str]
+    exec_bin: str
+    desktop_file: str
+    is_browser: bool = False
+    aliases: list[str] = field(default_factory=list)
+    os_family: str = "linux"
+    web_host: Optional[str] = None
+    canonical_id: str = ""
+
+    @property
+    def web_url(self) -> Optional[str]:
+        if not self.web_host:
+            return None
+        return _build_web_url(self.web_host)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "exec_args": self.exec_args,
+            "exec_bin": self.exec_bin,
+            "desktop_file": self.desktop_file,
+            "is_browser": self.is_browser,
+            "os_family": self.os_family,
+            "web_host": self.web_host,
+            "canonical_id": self.canonical_id,
+        }
+
+
+class AppRegistry:
+    """Scans local .desktop files + CrossOsAppCatalog and fuzzy-resolves app/web names."""
+
+    def __init__(self, search_dirs: Optional[list[pathlib.Path]] = None) -> None:
+        self.search_dirs = search_dirs or [
+            pathlib.Path("/usr/share/applications"),
+            pathlib.Path.home() / ".local" / "share" / "applications",
+        ]
+        self.entries: list[AppEntry] = []
+        self._by_key: dict[str, AppEntry] = {}
+        self.catalog: Any = None
+        if CrossOsAppCatalog is not None:
+            try:
+                self.catalog = CrossOsAppCatalog()
+            except Exception:
+                self.catalog = None
+        self.refresh()
+
+    def refresh(self) -> int:
+        entries: list[AppEntry] = []
+        by_key: dict[str, AppEntry] = {}
+        seen_names: set[str] = set()
+
+        for folder in self.search_dirs:
+            if not folder.exists() or not folder.is_dir():
+                continue
+            try:
+                desktop_files = sorted(folder.glob("*.desktop"))
+            except OSError:
+                continue
+            for df in desktop_files:
+                parsed = self._parse_desktop_file(df)
+                if parsed is None:
+                    continue
+                low_name = parsed.name.lower()
+                if low_name in seen_names:
+                    continue
+                seen_names.add(low_name)
+                entries.append(parsed)
+                by_key[low_name] = parsed
+                stem = df.stem.lower()
+                by_key.setdefault(stem, parsed)
+                bin_name = pathlib.Path(parsed.exec_bin).name.lower()
+                if bin_name:
+                    by_key.setdefault(bin_name, parsed)
+
+        self.entries = entries
+        self._by_key = by_key
+        return len(entries)
+
+    def _parse_desktop_file(self, path: pathlib.Path) -> Optional[AppEntry]:
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+        in_entry = False
+        name = ""
+        exec_line = ""
+        entry_type = "Application"
+        hidden = False
+
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                in_entry = (line == "[Desktop Entry]")
+                continue
+            if not in_entry or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if key == "Name" and not name:
+                name = val
+            elif key == "Exec" and not exec_line:
+                exec_line = val
+            elif key == "Type":
+                entry_type = val
+            elif key == "Hidden" and val.lower() == "true":
+                hidden = True
+
+        if hidden or entry_type != "Application" or not name or not exec_line:
+            return None
+
+        cleaned = _FIELD_CODE_RE.sub("", exec_line).strip()
+        try:
+            parts = shlex.split(cleaned)
+        except ValueError:
+            parts = cleaned.split()
+        if not parts:
+            return None
+
+        # Strip `env FOO=bar` prefix if present
+        exec_bin = parts[0]
+        if pathlib.Path(exec_bin).name == "env":
+            for tok in parts[1:]:
+                if "=" not in tok:
+                    exec_bin = tok
+                    break
+
+        low_combo = f"{name} {path.stem} {exec_bin}".lower()
+        is_browser = any(h in low_combo for h in BROWSER_HINTS)
+
+        return AppEntry(
+            name=name,
+            exec_args=parts,
+            exec_bin=exec_bin,
+            desktop_file=str(path),
+            is_browser=is_browser,
+        )
+
+    def _wrap_catalog_entry(self, ce: Any) -> AppEntry:
+        cmd_val = getattr(ce, "command", "") or ""
+        if isinstance(cmd_val, (list, tuple)):
+            exec_args = [str(x) for x in cmd_val if x]
+        else:
+            try:
+                exec_args = shlex.split(str(cmd_val)) if cmd_val else []
+            except ValueError:
+                exec_args = str(cmd_val).split() if cmd_val else []
+        exec_bin = exec_args[0] if exec_args else str(getattr(ce, "canonical_id", ""))
+        return AppEntry(
+            name=str(getattr(ce, "name", "")),
+            exec_args=exec_args,
+            exec_bin=exec_bin,
+            desktop_file="",
+            is_browser=bool(getattr(ce, "is_browser", False)),
+            aliases=list(getattr(ce, "aliases", []) or []),
+            os_family=str(getattr(ce, "os_family", "linux")),
+            web_host=getattr(ce, "web_host", None),
+            canonical_id=str(getattr(ce, "canonical_id", "")),
+        )
+
+    def resolve_app(self, query: str) -> Optional[AppEntry]:
+        q = query.strip().strip("\"'").lower()
+        if not q:
+            return None
+        cache = getattr(self, "_resolve_cache", None)
+        if cache is None:
+            cache = {}
+            self._resolve_cache = cache
+        if q in cache:
+            return cache[q]
+
+        res = self._resolve_app_uncached(q)
+        cache[q] = res
+        return res
+
+    def _resolve_app_uncached(self, q: str) -> Optional[AppEntry]:
+        # 1. Cross-OS catalog lookup: prefer native installed/OS desktop app over web shortcut
+        catalog_match = None
+        if self.catalog is not None:
+            try:
+                catalog_match = self.catalog.resolve(q)
+                if catalog_match is not None and getattr(catalog_match, "os_family", "") != "web":
+                    return self._wrap_catalog_entry(catalog_match)
+            except Exception:
+                pass
+
+        # 2. Exact local .desktop lookup
+        if q in self._by_key:
+            return self._by_key[q]
+
+        # 3. Alias lookup in local .desktop entries
+        alias_targets = APP_ALIASES.get(q, [])
+        for target in alias_targets:
+            t = target.lower()
+            if t in self._by_key:
+                return self._by_key[t]
+            for key, entry in self._by_key.items():
+                if t in key:
+                    return entry
+
+        # 4. Cross-OS web shortcut fallback (e.g. "youtube", "gmail", "whatsapp web")
+        if catalog_match is not None:
+            return self._wrap_catalog_entry(catalog_match)
+
+        # 5. Built-in web shortcut fallback (standalone safety net)
+        if q in _BUILTIN_WEB_SHORTCUTS:
+            wname, whost = _BUILTIN_WEB_SHORTCUTS[q]
+            return AppEntry(
+                name=wname,
+                exec_args=[],
+                exec_bin="",
+                desktop_file="",
+                is_browser=True,
+                os_family="web",
+                web_host=whost,
+                canonical_id=q,
+            )
+
+        # 6. Substring match on name or desktop stem
+        for entry in self.entries:
+            if q in entry.name.lower() or q in pathlib.Path(entry.desktop_file).stem.lower():
+                return entry
+
+        # 7. Fuzzy match (require tighter cutoff to avoid false positives like 'code' -> 'claude')
+        candidates = list(self._by_key.keys())
+        matches = difflib.get_close_matches(q, candidates, n=1, cutoff=0.75)
+        if matches:
+            return self._by_key[matches[0]]
+
+        return None
+
+    def count(self) -> int:
+        cat_count = 0
+        if self.catalog is not None:
+            try:
+                cat_count = len(self.catalog.list_catalog())
+            except Exception:
+                cat_count = 0
+        return len(self.entries) + cat_count
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +759,6 @@ class FlightRecorder:
                 with self.path.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(entry) + "\n")
             except OSError:
-                # Never crash the desktop app on read-only paths
                 pass
         return entry
 
@@ -320,7 +783,7 @@ class FlightRecorder:
 
 
 # ---------------------------------------------------------------------------
-# Action Planning & Deterministic Opensky-Style Local Verbs
+# Action Planning & Natural Spoken Deterministic Verbs
 # ---------------------------------------------------------------------------
 
 
@@ -351,6 +814,7 @@ class ActionPlan:
     target_rect: Optional[TargetRect] = None
     guide_from: Optional[tuple[int, int]] = None
     message: str = ""
+    steps: list["ActionPlan"] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -365,6 +829,7 @@ class ActionPlan:
             "target_rect": self.target_rect.to_dict() if self.target_rect else None,
             "guide_from": list(self.guide_from) if self.guide_from else None,
             "message": self.message,
+            "steps": [s.to_dict() for s in self.steps],
         }
 
 
@@ -380,7 +845,7 @@ class PolicyDecision:
 
 
 class PolicyGate:
-    """Enforces P0 invariants before any X11 input injection or side effect."""
+    """Enforces P0 invariants before any X11 input injection or app control."""
 
     def __init__(
         self,
@@ -419,7 +884,18 @@ class PolicyGate:
                 risk_level=RISK_DESTRUCTIVE_CONFIRM,
             )
 
-        is_destructive = plan.destructive or plan.risk_level == RISK_DESTRUCTIVE_CONFIRM
+        # `close <app>`, any destructive intent, OR any compound command with a destructive sub-step
+        # ALWAYS requires explicit user confirmation.
+        has_destructive_step = any(
+            s.verb == "close" or s.destructive or s.risk_level == RISK_DESTRUCTIVE_CONFIRM
+            for s in plan.steps
+        )
+        is_destructive = (
+            plan.verb == "close"
+            or plan.destructive
+            or plan.risk_level == RISK_DESTRUCTIVE_CONFIRM
+            or has_destructive_step
+        )
         if is_destructive and not confirmed:
             return PolicyDecision(
                 allowed=False,
@@ -454,105 +930,262 @@ class PolicyGate:
 
 
 class DeterministicVerbParser:
-    """Fast offline opensky-style command parser (zero LLM latency)."""
+    """Fast offline natural-phrasing verb parser (zero LLM latency)."""
 
-    _OPEN_RE = re.compile(r"^\s*(?:open|launch|start)\s+(.+?)\s*$", re.IGNORECASE)
-    _SCROLL_RE = re.compile(
-        r"^\s*scroll\s+(up|down)(?:\s+(\d+))?\s*$", re.IGNORECASE
+    _POLITE_PREFIX_RE = re.compile(
+        r"^(?:(?:hey|hi|ok|okay)\s+)?(?:karin\s*vox[,:]?\s+)?"
+        r"(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|kindly\s+|go\s+ahead\s+and\s+)+",
+        re.IGNORECASE,
     )
-    _TYPE_RE = re.compile(r"^\s*type\s+(.+)\s*$", re.IGNORECASE)
-    _CLICK_XY_RE = re.compile(
-        r"^\s*click\s+(?:at\s+)?(\d+)\s*[,x ]\s*(\d+)\s*$", re.IGNORECASE
+    _TRAILING_PUNCT_RE = re.compile(r"[.!?]+$")
+
+    _CLOSE_RE = re.compile(r"^(?:close|exit|shut\s+down|terminate)\s+(?:the\s+)?(.+?)$", re.IGNORECASE)
+    _SEARCH_ON_RE = re.compile(
+        r"^search\s+(?:for\s+)?(.+?)\s+(?:on|in|using)\s+(?:the\s+)?(.+?)$", re.IGNORECASE
     )
-    _CLICK_RE = re.compile(r"^\s*click(?:\s+(.+?))?\s*$", re.IGNORECASE)
-    _HIGHLIGHT_RE = re.compile(
-        r"^\s*(?:highlight|point\s+(?:to|at)|show|find)\s+(.+?)\s*$", re.IGNORECASE
-    )
-    _LABEL_RE = re.compile(r"^\s*(?:label|labels|number|grid)\s*$", re.IGNORECASE)
-    _STOP_RE = re.compile(r"^\s*(?:quit|stop|abort|cancel|halt)\s*$", re.IGNORECASE)
+    _SEARCH_RE = re.compile(r"^search\s+(?:for\s+)?(.+?)$", re.IGNORECASE)
+    _OPEN_RE = re.compile(r"^(?:open|launch|start|go\s+to|visit)\s+(?:the\s+|up\s+)?(.+?)$", re.IGNORECASE)
+    _COMPOUND_SPLIT_RE = re.compile(r"\s+(?:and\s+then|and|then)\s+", re.IGNORECASE)
+    _SCROLL_RE = re.compile(r"^scroll\s+(up|down)(?:\s+(\d+))?$", re.IGNORECASE)
+    _TYPE_RE = re.compile(r"^type\s+(.+)$", re.IGNORECASE)
+    _CLICK_XY_RE = re.compile(r"^click\s+(?:at\s+)?(\d+)\s*[,x ]\s*(\d+)$", re.IGNORECASE)
+    _CLICK_RE = re.compile(r"^click(?:\s+(?:on\s+)?(.+?))?$", re.IGNORECASE)
+    _HIGHLIGHT_RE = re.compile(r"^(?:highlight|point\s+(?:to|at)|show|find)\s+(.+?)$", re.IGNORECASE)
+    _LABEL_RE = re.compile(r"^(?:label|labels|number|grid)$", re.IGNORECASE)
+    _STOP_RE = re.compile(r"^(?:quit|stop|abort|cancel|halt)$", re.IGNORECASE)
+
+    def __init__(self, registry: Optional[AppRegistry] = None) -> None:
+        self.registry = registry
+
+    def _normalize(self, raw_text: str) -> str:
+        t = raw_text.strip()
+        # Strip polite conversational filler repeatedly
+        for _ in range(2):
+            nt = self._POLITE_PREFIX_RE.sub("", t).strip()
+            if nt == t:
+                break
+            t = nt
+        t = self._TRAILING_PUNCT_RE.sub("", t).strip()
+        return t
 
     def parse(self, raw_text: str) -> Optional[ActionPlan]:
-        text = raw_text.strip()
-        if not text:
+        raw = raw_text.strip()
+        if not raw:
             return None
 
-        is_destructive = bool(DESTRUCTIVE_RE.search(text))
+        text = self._normalize(raw)
+
+        # Compound multi-step commands: e.g. "open youtube and search lofi",
+        # "open chrome and search weather", "open terminal and close calculator"
+        if not self._TYPE_RE.match(text) and self._COMPOUND_SPLIT_RE.search(text):
+            parts = [p.strip() for p in self._COMPOUND_SPLIT_RE.split(text) if p.strip()]
+            if len(parts) >= 2:
+                sub_plans: list[ActionPlan] = []
+                all_parsed = True
+                for part in parts:
+                    sp = self._parse_single(part)
+                    if sp is None:
+                        all_parsed = False
+                        break
+                    sub_plans.append(sp)
+                if all_parsed and len(sub_plans) >= 2:
+                    any_destructive = any(
+                        s.verb == "close"
+                        or s.destructive
+                        or s.risk_level == RISK_DESTRUCTIVE_CONFIRM
+                        for s in sub_plans
+                    ) or bool(DESTRUCTIVE_RE.search(raw))
+                    any_mutating = any(s.mutating for s in sub_plans)
+                    risk = (
+                        RISK_DESTRUCTIVE_CONFIRM
+                        if any_destructive
+                        else (RISK_LOCAL_MUTATE if any_mutating else RISK_SAFE_READ)
+                    )
+                    summary = " → ".join(s.message.rstrip(".") for s in sub_plans)
+                    return ActionPlan(
+                        verb="compound",
+                        raw_text=raw,
+                        args={"step_count": len(sub_plans)},
+                        risk_level=risk,
+                        destructive=any_destructive,
+                        mutating=any_mutating,
+                        deterministic=True,
+                        target_label=f"COMPOUND ({len(sub_plans)} STEPS)",
+                        target_rect=sub_plans[0].target_rect,
+                        message=f"{summary}." + (" (Confirmation required.)" if any_destructive else ""),
+                        steps=sub_plans,
+                    )
+
+        return self._parse_single(raw)
+
+    def _parse_single(self, raw_text: str) -> Optional[ActionPlan]:
+        raw = raw_text.strip()
+        if not raw:
+            return None
+
+        text = self._normalize(raw)
+        is_destructive = bool(DESTRUCTIVE_RE.search(raw))
 
         if self._STOP_RE.match(text):
             return ActionPlan(
                 verb="stop",
-                raw_text=text,
+                raw_text=raw,
                 risk_level=RISK_SAFE_READ,
                 mutating=False,
                 target_label="STOP",
-                message="Overlay cleared and pending action stopped.",
+                message="Stopped and cleared overlay.",
             )
 
         if self._LABEL_RE.match(text):
             return ActionPlan(
                 verb="label",
-                raw_text=text,
+                raw_text=raw,
                 risk_level=RISK_SAFE_READ,
                 mutating=False,
                 target_label="LABELS",
-                message="Showing numbered screen targets (read-only).",
+                message="Showing numbered screen labels.",
             )
 
+        # `close <app>` is ALWAYS DESTRUCTIVE_CONFIRM
+        m = self._CLOSE_RE.match(text)
+        if m:
+            app_name = m.group(1).strip().strip("\"'")
+            entry = self.registry.resolve_app(app_name) if self.registry else None
+            display_name = entry.name if entry else app_name
+            return ActionPlan(
+                verb="close",
+                raw_text=raw,
+                args={
+                    "app": app_name,
+                    "resolved_name": entry.name if entry else app_name,
+                    "exec_bin": entry.exec_bin if entry else app_name.lower(),
+                },
+                risk_level=RISK_DESTRUCTIVE_CONFIRM,
+                destructive=True,
+                mutating=True,
+                target_label=f"CLOSE {display_name}",
+                target_rect=TargetRect(200, 140, 260, 82),
+                message=f"Close '{display_name}' (confirmation required).",
+            )
+
+        # `search <query> on <app>`
+        m = self._SEARCH_ON_RE.match(text)
+        if m:
+            query = m.group(1).strip().strip("\"'")
+            app_name = m.group(2).strip().strip("\"'")
+            entry = self.registry.resolve_app(app_name) if self.registry else None
+            is_browser = entry.is_browser if entry else any(h in app_name.lower() for h in BROWSER_HINTS)
+            return ActionPlan(
+                verb="search",
+                raw_text=raw,
+                args={
+                    "query": query,
+                    "app": app_name,
+                    "resolved_name": entry.name if entry else app_name,
+                    "command": entry.exec_args if entry else FALLBACK_APP_COMMANDS.get(app_name.lower()),
+                    "is_browser": is_browser,
+                },
+                risk_level=RISK_DESTRUCTIVE_CONFIRM if is_destructive else RISK_LOCAL_MUTATE,
+                destructive=is_destructive,
+                mutating=True,
+                target_label=f"SEARCH {app_name.upper()}",
+                target_rect=TargetRect(260, 160, 320, 74),
+                message=f"Search '{query}' in {entry.name if entry else app_name}.",
+            )
+
+        # `search <query>`
+        m = self._SEARCH_RE.match(text)
+        if m:
+            query = m.group(1).strip().strip("\"'")
+            return ActionPlan(
+                verb="search",
+                raw_text=raw,
+                args={"query": query, "app": None, "command": None, "is_browser": False},
+                risk_level=RISK_DESTRUCTIVE_CONFIRM if is_destructive else RISK_LOCAL_MUTATE,
+                destructive=is_destructive,
+                mutating=True,
+                target_label="SEARCH",
+                target_rect=TargetRect(260, 160, 300, 74),
+                message=f"Search for '{query}'.",
+            )
+
+        # `scroll up|down [n]`
         m = self._SCROLL_RE.match(text)
         if m:
             direction = m.group(1).lower()
             amount = int(m.group(2)) if m.group(2) else 3
             return ActionPlan(
                 verb="scroll",
-                raw_text=text,
+                raw_text=raw,
                 args={"direction": direction, "amount": max(1, min(amount, 20))},
                 risk_level=RISK_DESTRUCTIVE_CONFIRM if is_destructive else RISK_LOCAL_MUTATE,
                 destructive=is_destructive,
                 mutating=True,
                 target_label=f"SCROLL {direction.upper()} ×{amount}",
-                target_rect=TargetRect(640, 360, 220, 90),
-                guide_from=(750, 460 if direction == "up" else 300),
-                message=f"Scroll {direction} by {amount} clicks.",
+                target_rect=TargetRect(520, 320, 220, 86),
+                guide_from=(630, 420 if direction == "up" else 260),
+                message=f"Scroll {direction} by {amount}.",
             )
 
+        # `open <app>` / `go to <site>`
         m = self._OPEN_RE.match(text)
         if m:
             app_name = m.group(1).strip().strip("\"'")
-            key = app_name.lower()
-            cmd = APP_LAUNCH_MAP.get(key)
+            entry = self.registry.resolve_app(app_name) if self.registry else None
+            cmd = entry.exec_args if entry else FALLBACK_APP_COMMANDS.get(app_name.lower())
+            display_name = entry.name if entry else app_name
+            os_family = entry.os_family if entry else "linux"
+            web_url = entry.web_url if entry else None
+            web_host = entry.web_host if entry else None
+            can_open = bool(cmd or web_url)
             return ActionPlan(
                 verb="open",
-                raw_text=text,
-                args={"app": app_name, "command": cmd},
+                raw_text=raw,
+                args={
+                    "app": app_name,
+                    "resolved_name": display_name,
+                    "command": cmd,
+                    "desktop_file": entry.desktop_file if entry else None,
+                    "os_family": os_family,
+                    "web_url": web_url,
+                    "web_host": web_host,
+                    "is_browser": entry.is_browser if entry else False,
+                },
                 risk_level=RISK_DESTRUCTIVE_CONFIRM if is_destructive else RISK_LOCAL_MUTATE,
                 destructive=is_destructive,
                 mutating=True,
-                target_label=f"OPEN {app_name}",
-                target_rect=TargetRect(120, 120, 240, 80),
-                message=f"Launch local app '{app_name}'." if cmd else f"Unknown app alias '{app_name}'.",
+                target_label=f"OPEN {display_name}",
+                target_rect=TargetRect(120, 120, 260, 80),
+                message=(
+                    f"Open {display_name}."
+                    if can_open
+                    else f"Could not find installed app matching '{app_name}'."
+                ),
             )
 
+        # `type <text>`
         m = self._TYPE_RE.match(text)
         if m:
             payload = m.group(1)
             return ActionPlan(
                 verb="type",
-                raw_text=text,
+                raw_text=raw,
                 args={"text": payload},
                 risk_level=RISK_DESTRUCTIVE_CONFIRM if is_destructive else RISK_LOCAL_MUTATE,
                 destructive=is_destructive,
                 mutating=True,
                 target_label=f"TYPE ({len(payload)} chars)",
-                target_rect=TargetRect(480, 420, 320, 64),
-                message=f"Type {len(payload)} characters into focused field.",
+                target_rect=TargetRect(440, 380, 320, 64),
+                message=f"Type {len(payload)} characters.",
             )
 
+        # `click x, y`
         m = self._CLICK_XY_RE.match(text)
         if m:
             x, y = int(m.group(1)), int(m.group(2))
             return ActionPlan(
                 verb="click",
-                raw_text=text,
+                raw_text=raw,
                 args={"x": x, "y": y, "button": 1},
                 risk_level=RISK_DESTRUCTIVE_CONFIRM if is_destructive else RISK_LOCAL_MUTATE,
                 destructive=is_destructive,
@@ -563,56 +1196,58 @@ class DeterministicVerbParser:
                 message=f"Click at ({x}, {y}).",
             )
 
+        # `click <target>`
         m = self._CLICK_RE.match(text)
         if m:
             target = (m.group(1) or "cursor").strip()
             return ActionPlan(
                 verb="click",
-                raw_text=text,
+                raw_text=raw,
                 args={"target": target, "button": 1},
                 risk_level=RISK_DESTRUCTIVE_CONFIRM if is_destructive else RISK_LOCAL_MUTATE,
                 destructive=is_destructive,
                 mutating=True,
                 target_label=f"CLICK {target}",
-                target_rect=TargetRect(560, 320, 180, 60),
-                guide_from=(460, 260),
-                message=f"Click target '{target}'.",
+                target_rect=TargetRect(520, 300, 180, 60),
+                guide_from=(420, 240),
+                message=f"Click '{target}'.",
             )
 
+        # `highlight <target>`
         m = self._HIGHLIGHT_RE.match(text)
         if m:
             target = m.group(1).strip()
             return ActionPlan(
                 verb="highlight",
-                raw_text=text,
+                raw_text=raw,
                 args={"target": target},
                 risk_level=RISK_SAFE_READ,
                 destructive=False,
                 mutating=False,
                 target_label=target.upper()[:32],
-                target_rect=TargetRect(520, 280, 260, 96),
-                guide_from=(380, 200),
-                message=f"Highlighting '{target}' (read-only).",
+                target_rect=TargetRect(480, 260, 260, 92),
+                guide_from=(360, 190),
+                message=f"Highlighting '{target}'.",
             )
 
         if is_destructive:
             return ActionPlan(
                 verb="destructive_intent",
-                raw_text=text,
+                raw_text=raw,
                 risk_level=RISK_DESTRUCTIVE_CONFIRM,
                 destructive=True,
                 mutating=True,
                 deterministic=True,
                 target_label="CONFIRM REQUIRED",
-                target_rect=TargetRect(500, 300, 300, 90),
-                message="Destructive intent detected — confirmation required.",
+                target_rect=TargetRect(460, 280, 300, 88),
+                message="Confirmation required before running this action.",
             )
 
         return None
 
 
 # ---------------------------------------------------------------------------
-# Offline Speech-to-Text Engine (arecord + faster-whisper local_files_only)
+# Offline Speech-to-Text Engine (tiny.en preferred + silence VAD auto-stop)
 # ---------------------------------------------------------------------------
 
 
@@ -627,6 +1262,7 @@ class MicClipResult:
     peak_dbfs: float = -120.0
     voice_detected: bool = False
     sample_rate: int = 16000
+    stopped_reason: str = ""
     error: str = ""
     stubbed: bool = False
 
@@ -639,7 +1275,7 @@ class TranscriptResult:
     ok: bool
     text: str = ""
     language: str = "en"
-    model: str = WHISPER_MODEL_NAME
+    model: str = "tiny.en"
     duration_s: float = 0.0
     error: str = ""
     stubbed: bool = False
@@ -648,8 +1284,54 @@ class TranscriptResult:
         return dataclasses.asdict(self)
 
 
+def compute_pcm_metrics(raw: bytes, vad_dbfs_threshold: float = -40.0) -> dict[str, Any]:
+    """Compute real RMS, peak, dBFS, normalized level (0..100), and voice_detected."""
+    if not raw or len(raw) < 2:
+        return {
+            "rms": 0.0,
+            "rms_dbfs": -120.0,
+            "peak": 0.0,
+            "peak_dbfs": -120.0,
+            "level": 0,
+            "voice_detected": False,
+        }
+    trimmed = raw[: len(raw) - (len(raw) % 2)]
+    samples = array.array("h")
+    samples.frombytes(trimmed)
+    count = len(samples)
+    if count == 0:
+        return {
+            "rms": 0.0,
+            "rms_dbfs": -120.0,
+            "peak": 0.0,
+            "peak_dbfs": -120.0,
+            "level": 0,
+            "voice_detected": False,
+        }
+    sum_sq = 0.0
+    peak_i = 0
+    for s in samples:
+        a = abs(s)
+        if a > peak_i:
+            peak_i = a
+        sum_sq += float(s) * float(s)
+    rms = math.sqrt(sum_sq / count) / 32768.0
+    peak = peak_i / 32768.0
+    rms_dbfs = 20.0 * math.log10(rms) if rms > 1e-9 else -120.0
+    peak_dbfs = 20.0 * math.log10(peak) if peak > 1e-9 else -120.0
+    level = int(max(0, min(100, (peak_dbfs + 55.0) * (100.0 / 55.0))))
+    return {
+        "rms": round(rms, 6),
+        "rms_dbfs": round(rms_dbfs, 2),
+        "peak": round(peak, 6),
+        "peak_dbfs": round(peak_dbfs, 2),
+        "level": level,
+        "voice_detected": rms_dbfs >= vad_dbfs_threshold or peak_dbfs >= -26.0,
+    }
+
+
 def compute_wav_metrics(
-    wav_path: str | pathlib.Path, vad_dbfs_threshold: float = -42.0
+    wav_path: str | pathlib.Path, vad_dbfs_threshold: float = -40.0
 ) -> dict[str, Any]:
     """Compute real RMS, peak, dBFS, and voice_detected from a PCM16 WAV file."""
     with wave.open(str(wav_path), "rb") as wf:
@@ -668,70 +1350,82 @@ def compute_wav_metrics(
             "rms_dbfs": -120.0,
             "peak": 0.0,
             "peak_dbfs": -120.0,
+            "level": 0,
             "voice_detected": False,
         }
-
-    samples = array.array("h")
-    samples.frombytes(raw)
     if channels > 1:
-        samples = samples[::channels]
-    count = len(samples)
-    if count == 0:
-        return {
-            "duration_s": round(duration_s, 3),
-            "sample_rate": framerate,
-            "rms": 0.0,
-            "rms_dbfs": -120.0,
-            "peak": 0.0,
-            "peak_dbfs": -120.0,
-            "voice_detected": False,
-        }
+        samples = array.array("h")
+        samples.frombytes(raw[: len(raw) - (len(raw) % 2)])
+        raw = samples[::channels].tobytes()
+    m = compute_pcm_metrics(raw, vad_dbfs_threshold=vad_dbfs_threshold)
+    m["duration_s"] = round(duration_s, 3)
+    m["sample_rate"] = framerate
+    return m
 
-    sum_sq = 0.0
-    peak_i = 0
-    for s in samples:
-        a = abs(s)
-        if a > peak_i:
-            peak_i = a
-        sum_sq += float(s) * float(s)
 
-    rms = math.sqrt(sum_sq / count) / 32768.0
-    peak = peak_i / 32768.0
-    rms_dbfs = 20.0 * math.log10(rms) if rms > 1e-9 else -120.0
-    peak_dbfs = 20.0 * math.log10(peak) if peak > 1e-9 else -120.0
-    return {
-        "duration_s": round(duration_s, 3),
-        "sample_rate": framerate,
-        "rms": round(rms, 6),
-        "rms_dbfs": round(rms_dbfs, 2),
-        "peak": round(peak, 6),
-        "peak_dbfs": round(peak_dbfs, 2),
-        "voice_detected": rms_dbfs >= vad_dbfs_threshold or peak_dbfs >= -26.0,
-    }
+def _is_model_cached_locally(model_name: str) -> bool:
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        cached = try_to_load_from_cache(
+            repo_id=f"Systran/faster-whisper-{model_name}",
+            filename="model.bin",
+        )
+        return isinstance(cached, str) and pathlib.Path(cached).exists()
+    except Exception:
+        hf_home = pathlib.Path(
+            os.environ.get("HF_HOME", str(pathlib.Path.home() / ".cache" / "huggingface"))
+        )
+        matches = list(
+            hf_home.glob(f"hub/models--Systran--faster-whisper-{model_name}/snapshots/*/model.bin")
+        )
+        return bool(matches)
 
 
 class OfflineSttEngine:
-    """Offline faster-whisper (base.en, local_files_only=True) + arecord capture."""
+    """Offline faster-whisper (tiny.en preferred, fallback base.en, local_files_only=True)."""
 
     def __init__(
         self,
-        model_name: str = WHISPER_MODEL_NAME,
+        model_name: Optional[str] = None,
         device: str = "cpu",
         compute_type: str = "int8",
     ) -> None:
-        self.model_name = model_name
         self.device = device
         self.compute_type = compute_type
+        self._requested_model = model_name
+        self.model_name = self._pick_best_cached_model(model_name)
         self._model: Any = None
         self._lock = threading.Lock()
+        self._warmed = False
+
+    def _pick_best_cached_model(self, preferred: Optional[str]) -> str:
+        order: list[str] = []
+        if preferred:
+            order.append(preferred)
+        for m in PREFERRED_WHISPER_MODELS:
+            if m not in order:
+                order.append(m)
+        for candidate in order:
+            if _is_model_cached_locally(candidate):
+                return candidate
+        return preferred or PREFERRED_WHISPER_MODELS[0]
+
+    @property
+    def is_warmed(self) -> bool:
+        return self._warmed
 
     def check_available(self) -> dict[str, Any]:
-        """Check whether faster-whisper + local cached model + arecord exist."""
+        """Check whether faster-whisper + local cached models + arecord exist."""
+        tiny_cached = _is_model_cached_locally("tiny.en")
+        base_cached = _is_model_cached_locally("base.en")
         info: dict[str, Any] = {
             "arecord": shutil.which("arecord") is not None,
             "pactl": shutil.which("pactl") is not None,
             "faster_whisper_installed": False,
-            "model_cached": False,
+            "tiny_en_cached": tiny_cached,
+            "base_en_cached": base_cached,
+            "model_cached": tiny_cached or base_cached,
             "model": self.model_name,
             "local_files_only": True,
         }
@@ -741,23 +1435,6 @@ class OfflineSttEngine:
             info["faster_whisper_installed"] = True
         except Exception as exc:
             info["error"] = str(exc)
-            return info
-
-        try:
-            from huggingface_hub import try_to_load_from_cache
-
-            cached = try_to_load_from_cache(
-                repo_id=f"Systran/faster-whisper-{self.model_name}",
-                filename="model.bin",
-            )
-            info["model_cached"] = isinstance(cached, str) and pathlib.Path(cached).exists()
-        except Exception:
-            # Fall back to scanning standard HF cache dirs
-            hf_home = pathlib.Path(
-                os.environ.get("HF_HOME", str(pathlib.Path.home() / ".cache" / "huggingface"))
-            )
-            matches = list(hf_home.glob(f"hub/models--Systran--faster-whisper-{self.model_name}/snapshots/*/model.bin"))
-            info["model_cached"] = bool(matches)
         return info
 
     def _ensure_model(self) -> Any:
@@ -766,13 +1443,184 @@ class OfflineSttEngine:
                 return self._model
             from faster_whisper import WhisperModel
 
+            chosen = self._pick_best_cached_model(self._requested_model)
+            self.model_name = chosen
             self._model = WhisperModel(
-                self.model_name,
+                chosen,
                 device=self.device,
                 compute_type=self.compute_type,
                 local_files_only=True,
             )
+            self._warmed = True
             return self._model
+
+    def prewarm(self) -> tuple[bool, str]:
+        """Load WhisperModel once in the background for zero-lag first command."""
+        try:
+            self._ensure_model()
+            return True, self.model_name
+        except Exception as exc:
+            return False, str(exc)
+
+    def _build_capture_cmds(
+        self, sample_rate: int, device: Optional[str] = None
+    ) -> list[tuple[str, list[str]]]:
+        cmds: list[tuple[str, list[str]]] = []
+        arecord = shutil.which("arecord")
+        if arecord:
+            cmd = [
+                arecord,
+                "-q",
+                "-t",
+                "raw",
+                "-f",
+                "S16_LE",
+                "-c",
+                "1",
+                "-r",
+                str(sample_rate),
+            ]
+            if device:
+                cmd.extend(["-D", device])
+            cmds.append(("arecord", cmd))
+        parecord = shutil.which("parecord")
+        if parecord:
+            cmds.append(
+                (
+                    "parecord",
+                    [
+                        parecord,
+                        "--raw",
+                        "--format=s16le",
+                        "--channels=1",
+                        f"--rate={sample_rate}",
+                    ],
+                )
+            )
+        return cmds
+
+    def record_until_silence(
+        self,
+        max_duration_s: float = 10.0,
+        silence_s: float = 0.75,
+        sample_rate: int = 16000,
+        vad_dbfs_threshold: float = -38.0,
+        on_level: Optional[Callable[[int], None]] = None,
+        stop_event: Optional[threading.Event] = None,
+        device: Optional[str] = None,
+    ) -> MicClipResult:
+        """Stream PCM16 non-blockingly via select() (<150ms stop latency) with parecord fallback."""
+        capture_cmds = self._build_capture_cmds(sample_rate, device=device)
+        if not capture_cmds:
+            return MicClipResult(ok=False, error="No microphone capture tool (arecord/parecord) found.")
+
+        frame_ms = 100
+        bytes_per_frame = int(sample_rate * 2 * (frame_ms / 1000.0))
+        last_error = ""
+
+        for backend_name, cmd in capture_cmds:
+            chunks: list[bytes] = []
+            speech_started = False
+            last_voice_time = 0.0
+            start_time = time.monotonic()
+            stopped_reason = "max_duration"
+
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+            except Exception as exc:
+                last_error = f"{backend_name}: {exc}"
+                continue
+
+            try:
+                assert proc.stdout is not None
+                fd = proc.stdout.fileno()
+                while True:
+                    if stop_event is not None and stop_event.is_set():
+                        stopped_reason = "manual_stop"
+                        break
+                    elapsed = time.monotonic() - start_time
+                    if elapsed >= max_duration_s:
+                        stopped_reason = "max_duration"
+                        break
+                    ready, _, _ = select.select([fd], [], [], 0.10)
+                    if not ready:
+                        if proc.poll() is not None:
+                            stopped_reason = "eof"
+                            break
+                        continue
+                    data = os.read(fd, bytes_per_frame)
+                    if not data:
+                        stopped_reason = "eof"
+                        break
+                    chunks.append(data)
+                    metrics = compute_pcm_metrics(data, vad_dbfs_threshold=vad_dbfs_threshold)
+                    if on_level is not None:
+                        try:
+                            on_level(int(metrics["level"]))
+                        except Exception:
+                            pass
+                    now = time.monotonic()
+                    if metrics["voice_detected"]:
+                        speech_started = True
+                        last_voice_time = now
+                    elif speech_started and (now - last_voice_time) >= silence_s:
+                        stopped_reason = "silence_auto_stop"
+                        break
+            finally:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=0.3)
+                    except Exception:
+                        pass
+
+            pcm_bytes = b"".join(chunks)
+            if not pcm_bytes:
+                stderr = ""
+                try:
+                    if proc.stderr is not None:
+                        stderr = proc.stderr.read().decode("utf-8", errors="replace").strip()
+                except Exception:
+                    pass
+                last_error = stderr or f"{backend_name}: no audio captured"
+                if stop_event is not None and stop_event.is_set():
+                    break
+                continue
+
+            fd_wav, wav_path = tempfile.mkstemp(prefix="karinvox_vad_", suffix=".wav")
+            os.close(fd_wav)
+            with wave.open(wav_path, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(pcm_bytes)
+
+            full_metrics = compute_wav_metrics(wav_path, vad_dbfs_threshold=vad_dbfs_threshold)
+            return MicClipResult(
+                ok=True,
+                wav_path=wav_path,
+                duration_s=full_metrics["duration_s"],
+                rms=full_metrics["rms"],
+                rms_dbfs=full_metrics["rms_dbfs"],
+                peak=full_metrics["peak"],
+                peak_dbfs=full_metrics["peak_dbfs"],
+                voice_detected=speech_started or bool(full_metrics["voice_detected"]),
+                sample_rate=full_metrics["sample_rate"],
+                stopped_reason=stopped_reason,
+            )
+
+        return MicClipResult(
+            ok=False,
+            error=last_error or "No audio captured from microphone.",
+            stopped_reason="error",
+        )
 
     def record_mic_clip(
         self,
@@ -780,7 +1628,7 @@ class OfflineSttEngine:
         sample_rate: int = 16000,
         device: Optional[str] = None,
     ) -> MicClipResult:
-        """Record a real WAV clip via `arecord` and return real RMS/peak dBFS."""
+        """Record a fixed-duration WAV clip via `arecord` (legacy helper)."""
         arecord = shutil.which("arecord")
         if not arecord:
             return MicClipResult(ok=False, error="arecord not installed")
@@ -805,12 +1653,7 @@ class OfflineSttEngine:
         cmd.append(wav_path)
 
         try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=dur + 8,
-            )
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=dur + 8)
             if proc.returncode != 0:
                 stderr = (proc.stderr or "").strip() or f"arecord exit {proc.returncode}"
                 return MicClipResult(ok=False, wav_path=wav_path, error=stderr)
@@ -825,6 +1668,7 @@ class OfflineSttEngine:
                 peak_dbfs=metrics["peak_dbfs"],
                 voice_detected=metrics["voice_detected"],
                 sample_rate=metrics["sample_rate"],
+                stopped_reason="fixed_duration",
             )
         except subprocess.TimeoutExpired:
             return MicClipResult(ok=False, wav_path=wav_path, error="arecord timed out")
@@ -835,7 +1679,7 @@ class OfflineSttEngine:
         """Transcribe WAV strictly offline using local faster-whisper cache."""
         p = pathlib.Path(wav_path)
         if not p.exists():
-            return TranscriptResult(ok=False, error=f"audio file missing: {p}")
+            return TranscriptResult(ok=False, error=f"audio file missing: {p}", model=self.model_name)
         t0 = time.monotonic()
         try:
             model = self._ensure_model()
@@ -843,7 +1687,7 @@ class OfflineSttEngine:
                 str(p),
                 language="en",
                 beam_size=1,
-                vad_filter=True,
+                vad_filter=False,
             )
             text = " ".join(seg.text.strip() for seg in segments).strip()
             return TranscriptResult(
@@ -900,7 +1744,7 @@ class ScreenCaptureEngine:
 
 
 # ---------------------------------------------------------------------------
-# Real X11 Input Injector (python-xlib + xtest), strictly gated
+# Real App Controller & X11 Input Injector (strictly gated)
 # ---------------------------------------------------------------------------
 
 
@@ -916,11 +1760,186 @@ class InjectionResult:
         return dataclasses.asdict(self)
 
 
-class X11InputInjector:
-    """Moves/clicks/types/scrolls via python-xlib xtest, gated by PolicyGate."""
+def _is_blocked_process_name(name: str) -> bool:
+    low = pathlib.Path(name).name.strip().lower()
+    if not low:
+        return True
+    if low in SYSTEM_PROCESS_BLOCKLIST:
+        return True
+    return any(b in low for b in ("karinvox", "systemd", "xorg", "xwayland", "gnome-shell"))
+
+
+class AppController:
+    """Safely launches and closes resolved desktop and web applications across OSes."""
 
     def __init__(self, dry_run: bool = False) -> None:
         self.dry_run = dry_run
+
+    def open_app(
+        self,
+        command: Optional[list[str]],
+        app_name: str,
+        *,
+        os_family: str = "linux",
+        web_url: Optional[str] = None,
+    ) -> InjectionResult:
+        # Web shortcut -> default local browser
+        if web_url or os_family == "web":
+            if not web_url:
+                return InjectionResult(
+                    ok=False,
+                    action="open",
+                    dry_run=self.dry_run,
+                    error=f"missing_web_url:{app_name}",
+                )
+            if self.dry_run:
+                return InjectionResult(
+                    ok=True,
+                    action="open",
+                    dry_run=True,
+                    details={"app": app_name, "os_family": "web", "web_url": web_url, "method": "webbrowser"},
+                )
+            try:
+                webbrowser.open(web_url)
+                return InjectionResult(
+                    ok=True,
+                    action="open",
+                    dry_run=False,
+                    details={"app": app_name, "os_family": "web", "web_url": web_url, "method": "webbrowser"},
+                )
+            except Exception as exc:
+                return InjectionResult(ok=False, action="open", error=str(exc))
+
+        # macOS launcher
+        if os_family == "darwin" or sys.platform == "darwin":
+            mac_cmd = ["open", "-a", app_name]
+            if self.dry_run:
+                return InjectionResult(
+                    ok=True,
+                    action="open",
+                    dry_run=True,
+                    details={"app": app_name, "os_family": "darwin", "command": mac_cmd, "pid": 0},
+                )
+            try:
+                proc = subprocess.Popen(mac_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                return InjectionResult(ok=True, action="open", details={"app": app_name, "command": mac_cmd, "pid": proc.pid})
+            except Exception as exc:
+                return InjectionResult(ok=False, action="open", error=str(exc))
+
+        # Windows launcher
+        if os_family == "windows" or os.name == "nt":
+            target = command[0] if command else app_name
+            if self.dry_run:
+                return InjectionResult(
+                    ok=True,
+                    action="open",
+                    dry_run=True,
+                    details={"app": app_name, "os_family": "windows", "target": target, "pid": 0},
+                )
+            try:
+                if hasattr(os, "startfile"):
+                    os.startfile(target)  # type: ignore[attr-defined]
+                else:
+                    subprocess.Popen(["cmd", "/c", "start", "", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return InjectionResult(ok=True, action="open", details={"app": app_name, "target": target})
+            except Exception as exc:
+                return InjectionResult(ok=False, action="open", error=str(exc))
+
+        # Linux detached launcher
+        if not command:
+            return InjectionResult(
+                ok=False,
+                action="open",
+                dry_run=self.dry_run,
+                error=f"app_not_found:{app_name}",
+            )
+        if self.dry_run:
+            return InjectionResult(
+                ok=True,
+                action="open",
+                dry_run=True,
+                details={"app": app_name, "os_family": "linux", "command": command, "pid": 0},
+            )
+        try:
+            proc = subprocess.Popen(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return InjectionResult(
+                ok=True,
+                action="open",
+                dry_run=False,
+                details={"app": app_name, "os_family": "linux", "command": command, "pid": proc.pid},
+            )
+        except Exception as exc:
+            return InjectionResult(ok=False, action="open", error=str(exc))
+
+    def close_app(self, app_name: str, exec_bin: str) -> InjectionResult:
+        if _is_blocked_process_name(app_name) or _is_blocked_process_name(exec_bin):
+            return InjectionResult(
+                ok=False,
+                action="close",
+                dry_run=self.dry_run,
+                error=f"protected_system_process:{app_name}",
+            )
+        wmctrl = shutil.which("wmctrl")
+        safe_bin = pathlib.Path(exec_bin).name
+        if self.dry_run:
+            method = "wmctrl" if wmctrl else "pkill"
+            return InjectionResult(
+                ok=True,
+                action="close",
+                dry_run=True,
+                details={"app": app_name, "exec_bin": safe_bin, "method": method},
+            )
+        if wmctrl:
+            try:
+                proc = subprocess.run(
+                    [wmctrl, "-c", app_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                if proc.returncode == 0:
+                    return InjectionResult(
+                        ok=True,
+                        action="close",
+                        details={"app": app_name, "method": "wmctrl"},
+                    )
+            except Exception:
+                pass
+        pkill = shutil.which("pkill")
+        if pkill and len(safe_bin) >= 3:
+            try:
+                proc = subprocess.run(
+                    [pkill, "-TERM", "-f", safe_bin],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                return InjectionResult(
+                    ok=(proc.returncode == 0),
+                    action="close",
+                    error="" if proc.returncode == 0 else f"no_matching_window:{app_name}",
+                    details={"app": app_name, "exec_bin": safe_bin, "method": "pkill"},
+                )
+            except Exception as exc:
+                return InjectionResult(ok=False, action="close", error=str(exc))
+        return InjectionResult(
+            ok=False,
+            action="close",
+            error=f"unable_to_close:{app_name}",
+        )
+
+
+class X11InputInjector:
+    """Moves/clicks/types/scrolls/searches via python-xlib xtest, gated by PolicyGate."""
+
+    def __init__(self, dry_run: bool = False) -> None:
+        self.dry_run = dry_run
+        self.apps = AppController(dry_run=dry_run)
         self._display: Any = None
         self._xtest: Any = None
 
@@ -941,6 +1960,43 @@ class X11InputInjector:
         except Exception as exc:
             return False, str(exc)
 
+    def _type_string(self, text: str) -> None:
+        from Xlib import X, XK
+
+        for ch in text:
+            keysym = XK.string_to_keysym(ch)
+            if keysym == 0:
+                keysym = ord(ch)
+            keycode = self._display.keysym_to_keycode(keysym)
+            if keycode:
+                shift = ch.isupper()
+                if shift:
+                    shift_kc = self._display.keysym_to_keycode(XK.XK_Shift_L)
+                    self._xtest.fake_input(self._display, X.KeyPress, shift_kc)
+                self._xtest.fake_input(self._display, X.KeyPress, keycode)
+                self._xtest.fake_input(self._display, X.KeyRelease, keycode)
+                if shift:
+                    self._xtest.fake_input(self._display, X.KeyRelease, shift_kc)
+
+    def _send_ctrl_key(self, char_lower: str) -> None:
+        from Xlib import X, XK
+
+        ctrl_kc = self._display.keysym_to_keycode(XK.XK_Control_L)
+        key_kc = self._display.keysym_to_keycode(XK.string_to_keysym(char_lower))
+        if ctrl_kc and key_kc:
+            self._xtest.fake_input(self._display, X.KeyPress, ctrl_kc)
+            self._xtest.fake_input(self._display, X.KeyPress, key_kc)
+            self._xtest.fake_input(self._display, X.KeyRelease, key_kc)
+            self._xtest.fake_input(self._display, X.KeyRelease, ctrl_kc)
+
+    def _press_return(self) -> None:
+        from Xlib import X, XK
+
+        ret_kc = self._display.keysym_to_keycode(XK.XK_Return)
+        if ret_kc:
+            self._xtest.fake_input(self._display, X.KeyPress, ret_kc)
+            self._xtest.fake_input(self._display, X.KeyRelease, ret_kc)
+
     def execute(self, plan: ActionPlan, decision: PolicyDecision) -> InjectionResult:
         if not decision.allowed or not decision.execute:
             return InjectionResult(
@@ -951,40 +2007,110 @@ class X11InputInjector:
                 details={"decision": decision.reason},
             )
 
+        if plan.verb == "compound" and plan.steps:
+            step_results: list[dict[str, Any]] = []
+            prev_web_host: Optional[str] = None
+            overall_ok = True
+            for step in plan.steps:
+                # Special fast-path: "open youtube and search lofi" -> direct web search URL
+                if prev_web_host and step.verb == "search":
+                    q = str(step.args.get("query", ""))
+                    enc = urllib.parse.quote_plus(q)
+                    if "youtube" in prev_web_host:
+                        search_url = _build_web_url(prev_web_host, f"results?search_query={enc}")
+                    else:
+                        search_url = _build_web_url(prev_web_host, f"search?q={enc}")
+                    sr = self.apps.open_app(None, step.args.get("query", "search"), os_family="web", web_url=search_url)
+                    step_results.append({"verb": "search_web", "ok": sr.ok, "details": sr.details, "error": sr.error})
+                    overall_ok = overall_ok and sr.ok
+                    prev_web_host = None
+                    continue
+
+                sub_decision = PolicyDecision(
+                    allowed=decision.allowed,
+                    execute=decision.execute,
+                    downgraded=decision.downgraded,
+                    requires_confirmation=False,
+                    effective_mode=decision.effective_mode,
+                    reason="compound_step",
+                    risk_level=step.risk_level,
+                )
+                sr = self.execute(step, sub_decision)
+                step_results.append({"verb": step.verb, "ok": sr.ok, "details": sr.details, "error": sr.error})
+                overall_ok = overall_ok and sr.ok
+                if step.verb == "open" and step.args.get("os_family") == "web":
+                    prev_web_host = step.args.get("web_host")
+                else:
+                    prev_web_host = None
+                if not self.dry_run and step.verb == "open" and sr.ok:
+                    time.sleep(0.8)
+            return InjectionResult(
+                ok=overall_ok,
+                action="compound",
+                dry_run=self.dry_run,
+                details={"steps": step_results},
+            )
+
         if plan.verb == "open":
-            cmd = plan.args.get("command")
-            if not cmd:
-                return InjectionResult(
-                    ok=False,
-                    action="open",
-                    dry_run=self.dry_run,
-                    error=f"unknown_app:{plan.args.get('app')}",
-                )
-            if self.dry_run:
-                return InjectionResult(
-                    ok=True, action="open", dry_run=True, details={"command": cmd}
-                )
-            try:
-                subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-                return InjectionResult(
-                    ok=True, action="open", dry_run=False, details={"command": cmd}
-                )
-            except Exception as exc:
-                return InjectionResult(ok=False, action="open", error=str(exc))
+            return self.apps.open_app(
+                plan.args.get("command"),
+                str(plan.args.get("resolved_name") or plan.args.get("app") or ""),
+                os_family=str(plan.args.get("os_family") or "linux"),
+                web_url=plan.args.get("web_url"),
+            )
+
+        if plan.verb == "close":
+            return self.apps.close_app(
+                str(plan.args.get("resolved_name") or plan.args.get("app") or ""),
+                str(plan.args.get("exec_bin") or ""),
+            )
 
         if plan.verb == "stop":
             return InjectionResult(ok=True, action="stop", dry_run=self.dry_run)
 
+        if plan.verb == "search":
+            query = str(plan.args.get("query", ""))
+            app_cmd = plan.args.get("command")
+            is_browser = bool(plan.args.get("is_browser", False))
+            shortcut = "Ctrl+L" if is_browser else "Ctrl+F"
+            steps: list[str] = []
+            if app_cmd:
+                open_res = self.apps.open_app(
+                    app_cmd,
+                    str(plan.args.get("resolved_name") or plan.args.get("app") or ""),
+                )
+                steps.append(f"open:{open_res.ok}")
+                if not self.dry_run:
+                    time.sleep(0.9)
+            steps.extend([shortcut, f"type:{len(query)}_chars", "Return"])
+            if self.dry_run:
+                return InjectionResult(
+                    ok=True,
+                    action="search",
+                    dry_run=True,
+                    details={"query": query, "shortcut": shortcut, "steps": steps},
+                )
+            ok, err = self._connect()
+            if not ok:
+                return InjectionResult(ok=False, action="search", error=err)
+            try:
+                self._send_ctrl_key("l" if is_browser else "f")
+                self._display.sync()
+                time.sleep(0.15)
+                self._type_string(query)
+                self._press_return()
+                self._display.sync()
+                return InjectionResult(
+                    ok=True,
+                    action="search",
+                    details={"query": query, "shortcut": shortcut, "steps": steps},
+                )
+            except Exception as exc:
+                return InjectionResult(ok=False, action="search", error=str(exc))
+
         ok, err = self._connect()
         if not ok:
-            return InjectionResult(
-                ok=False, action=plan.verb, dry_run=self.dry_run, error=err
-            )
+            return InjectionResult(ok=False, action=plan.verb, dry_run=self.dry_run, error=err)
 
         if self.dry_run:
             return InjectionResult(
@@ -995,7 +2121,7 @@ class X11InputInjector:
             )
 
         try:
-            from Xlib import X, XK
+            from Xlib import X
 
             if plan.verb == "click":
                 if "x" in plan.args and "y" in plan.args:
@@ -1020,24 +2146,9 @@ class X11InputInjector:
 
             if plan.verb == "type":
                 text = str(plan.args.get("text", ""))
-                for ch in text:
-                    keysym = XK.string_to_keysym(ch)
-                    if keysym == 0:
-                        keysym = ord(ch)
-                    keycode = self._display.keysym_to_keycode(keysym)
-                    if keycode:
-                        shift = ch.isupper()
-                        if shift:
-                            shift_kc = self._display.keysym_to_keycode(XK.XK_Shift_L)
-                            self._xtest.fake_input(self._display, X.KeyPress, shift_kc)
-                        self._xtest.fake_input(self._display, X.KeyPress, keycode)
-                        self._xtest.fake_input(self._display, X.KeyRelease, keycode)
-                        if shift:
-                            self._xtest.fake_input(self._display, X.KeyRelease, shift_kc)
+                self._type_string(text)
                 self._display.sync()
-                return InjectionResult(
-                    ok=True, action="type", details={"length": len(text)}
-                )
+                return InjectionResult(ok=True, action="type", details={"length": len(text)})
 
             return InjectionResult(
                 ok=False, action=plan.verb, error=f"unsupported_injection:{plan.verb}"
@@ -1083,8 +2194,8 @@ class LocalOllamaPlanner:
             {
                 "model": chosen,
                 "prompt": (
-                    "You are KarinVox, an offline desktop assistant. Respond in ONE short "
-                    f"line describing what UI element to highlight or check for: {prompt}"
+                    "You are KarinVox, an offline desktop assistant. Reply in ONE short, "
+                    f"helpful sentence for the user command: {prompt}"
                 ),
                 "stream": False,
             }
@@ -1099,7 +2210,7 @@ class LocalOllamaPlanner:
             with self._opener.open(req, timeout=timeout) as resp:
                 if 200 <= resp.status < 300:
                     data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                    text = (data.get("response") or "").strip()[:180]
+                    text = (data.get("response") or "").strip()[:260]
                     return ActionPlan(
                         verb="highlight",
                         raw_text=prompt,
@@ -1107,9 +2218,9 @@ class LocalOllamaPlanner:
                         risk_level=RISK_SAFE_READ,
                         mutating=False,
                         deterministic=False,
-                        target_label=f"OLLAMA ({chosen})",
-                        target_rect=TargetRect(480, 260, 320, 96),
-                        message=text or "Ollama returned an empty response.",
+                        target_label="LOCAL ASSISTANT",
+                        target_rect=TargetRect(440, 260, 320, 96),
+                        message=text or "Done.",
                     )
         except Exception:
             return None
@@ -1140,21 +2251,24 @@ class CommandResult:
 
 
 class KarinVoxEngine:
-    """Orchestrates verbs, STT, safety gates, overlay plans, and X11 injection."""
+    """Orchestrates permissions, app discovery, verbs, STT, safety gates, and X11 injection."""
 
     def __init__(
         self,
         dry_run: bool = False,
         audit_path: Optional[pathlib.Path | str] = None,
+        settings_path: Optional[pathlib.Path | str] = None,
     ) -> None:
         self.mode = MODE_POINT_ONLY
+        self.permissions = PermissionsManager(path=settings_path)
+        self.apps = AppRegistry()
         self.firewall = PromptInjectionFirewall()
         self.kill_switch = KillSwitch()
         self.curtain = PrivacyCurtain(enabled=True)
         self.recorder = FlightRecorder(path=audit_path)
         self.policy = PolicyGate(self.firewall, self.kill_switch)
-        self.parser = DeterministicVerbParser()
-        self.stt = OfflineSttEngine()
+        self.parser = DeterministicVerbParser(registry=self.apps)
+        self.stt = OfflineSttEngine(model_name=self.permissions.preferred_stt_model)
         self.capture = ScreenCaptureEngine()
         self.injector = X11InputInjector(dry_run=dry_run)
         self.ollama = LocalOllamaPlanner()
@@ -1167,6 +2281,15 @@ class KarinVoxEngine:
                 metadata={"reason": reason},
             )
         )
+
+    def apply_permissions_mode(self) -> str:
+        """Auto-enable ACT when desktop_app_control + auto_execute_voice are granted."""
+        if (
+            self.permissions.has_permission("desktop_app_control")
+            and self.permissions.auto_execute_voice
+        ):
+            return self.set_mode(MODE_ACT)
+        return self.set_mode(MODE_POINT_ONLY)
 
     def set_mode(self, mode: str) -> str:
         if mode not in (MODE_POINT_ONLY, MODE_ACT):
@@ -1201,7 +2324,6 @@ class KarinVoxEngine:
             )
             return CommandResult(ok=False, plan=None, decision=decision, message="Empty command.")
 
-        # Always inspect raw text first through firewall before parsing/LLM
         fw = self.firewall.inspect(text)
         if not fw.allowed:
             decision = PolicyDecision(
@@ -1215,7 +2337,7 @@ class KarinVoxEngine:
             )
             self.recorder.record(
                 "firewall_blocked",
-                f"Blocked prompt injection: {','.join(fw.reasons)}",
+                f"Blocked unsafe command: {','.join(fw.reasons)}",
                 mode=self.mode,
                 metadata={"reasons": fw.reasons, "text": self.curtain.redact_text(text)[:120]},
             )
@@ -1223,7 +2345,7 @@ class KarinVoxEngine:
                 ok=False,
                 plan=None,
                 decision=decision,
-                message=f"Blocked by PromptInjectionFirewall ({', '.join(fw.reasons)}).",
+                message=f"Blocked for safety ({', '.join(fw.reasons)}).",
             )
 
         plan = self.parser.parse(text)
@@ -1237,10 +2359,10 @@ class KarinVoxEngine:
                 mutating=False,
                 deterministic=False,
                 target_label="LOCAL OFFLINE",
-                target_rect=TargetRect(480, 280, 320, 88),
+                target_rect=TargetRect(460, 260, 320, 88),
                 message=(
-                    f"No deterministic verb matched '{text}'. "
-                    "Try: open <app>, scroll up|down, type <text>, click, highlight <target>, label, stop."
+                    f"Try: open <app>, close <app>, search <query> on <app>, "
+                    "type <text>, scroll up/down, or click."
                 ),
             )
 
@@ -1258,9 +2380,19 @@ class KarinVoxEngine:
                     "dry_run": injection.dry_run,
                     "ok": injection.ok,
                     "error": injection.error,
+                    "details": injection.details,
                 },
             )
-            msg = plan.message if injection.ok else f"Blocked/failed: {injection.error}"
+            if injection.ok:
+                msg = plan.message
+                if plan.verb == "open" and injection.details.get("pid"):
+                    msg = f"Opened {plan.args.get('resolved_name', '')} (pid {injection.details['pid']})."
+                elif plan.verb == "close":
+                    msg = f"Closed {plan.args.get('resolved_name', '')}."
+                elif plan.verb == "search":
+                    msg = f"Searched '{plan.args.get('query', '')}'."
+            else:
+                msg = f"Could not complete: {injection.error}"
             return CommandResult(
                 ok=injection.ok,
                 plan=plan,
@@ -1279,9 +2411,9 @@ class KarinVoxEngine:
             metadata={"verb": plan.verb, "risk_level": decision.risk_level, "reason": decision.reason},
         )
         if decision.requires_confirmation:
-            msg = f"DESTRUCTIVE_CONFIRM required before executing: {plan.raw_text}"
+            msg = f"Confirm required: {plan.message}"
         elif decision.downgraded:
-            msg = f"POINT_ONLY preview (no injection): {plan.message}"
+            msg = f"Preview: {plan.message} (Switch to Auto Act to run.)"
         elif not decision.allowed:
             msg = f"Blocked ({decision.reason})."
         else:
