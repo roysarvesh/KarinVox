@@ -19,5 +19,5 @@ Hit New or Control-N to reset, then run a compound command: Open Chrome and sear
 Safety is built in: Close calculator triggers a destructive confirmation modal, Double-Escape kills execution within 400 milliseconds, and every action logs locally.
 
 6
-00:00:56,194 --> 00:01:05,410
-KarinVox is open-source under MIT and Apache-2.0 on GitHub, with turnkey installers for Linux, Windows, and macOS.
+00:00:56,194 --> 00:01:05,794
+KarinVox is open-source under MIT and Apache-2.0 on GitHub, verified on Linux with Open Beta installers for Windows and macOS.

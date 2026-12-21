@@ -86,9 +86,9 @@ python3 apps/native/karinvox_app.py --self-test
 Desktop menu entry: [packaging/karinvox.desktop](packaging/karinvox.desktop). Full native guide: [apps/native/README.md](apps/native/README.md).
 
 ### Cross-OS Supported Applications (`264` Curated + Live OS Discovery)
-- **Linux / Ubuntu (`97` curated + live APT, Snap, Flatpak & `$PATH` discovery):** Chrome, Firefox, Brave, VS Code, WhatsApp (`whatsapp-linux-app` / `whatsie` / `zapzap`), Telegram, Slack, Discord, Zoom, LibreOffice, Files/Nautilus, Terminal, Calculator, OBS, VLC, Spotify, Blender, GIMP, etc.
-- **Windows (`72` curated + Start Menu, Registry `App Paths` & `Get-StartApps`):** Edge, Chrome, Firefox, WhatsApp, Teams, Outlook, Word, Excel, PowerPoint, VS Code, Notepad, File Explorer, Windows Terminal, PowerShell, Calculator, Task Manager, Settings, etc.
-- **macOS (`69` curated + `/Applications`, `/System/Applications` & `~/Applications`):** Safari, Chrome, Arc, WhatsApp, Messages, FaceTime, Notes, Reminders, Finder, Terminal, iTerm2, Xcode, VS Code, Slack, Spotify, etc.
+- **Linux / Ubuntu (`97` curated + live APT, Snap, Flatpak & `$PATH` discovery — *Verified Live*):** Chrome, Firefox, Brave, VS Code, WhatsApp (`whatsapp-linux-app` / `whatsie` / `zapzap`), Telegram, Slack, Discord, Zoom, LibreOffice, Files/Nautilus, Terminal, Calculator, OBS, VLC, Spotify, Blender, GIMP, etc.
+- **Windows (`72` curated + Start Menu, Registry `App Paths` & `Get-StartApps` — *Open Beta, syntax/mock-tested on Linux*):** Edge, Chrome, Firefox, WhatsApp, Teams, Outlook, Word, Excel, PowerPoint, VS Code, Notepad, File Explorer, Windows Terminal, PowerShell, Calculator, Task Manager, Settings, etc.
+- **macOS (`69` curated + `/Applications`, `/System/Applications` & `~/Applications` — *Open Beta, syntax/mock-tested on Linux*):** Safari, Chrome, Arc, WhatsApp, Messages, FaceTime, Notes, Reminders, Finder, Terminal, iTerm2, Xcode, VS Code, Slack, Spotify, etc.
 - **Web Shortcuts (`26` bare-hostname shortcuts):** YouTube, Gmail, GitHub, Google Drive/Docs/Sheets/Maps, ChatGPT, Claude, Gemini, WhatsApp Web (`"open whatsapp web"`), etc. *(Installed native desktop apps always take priority over web shortcuts—e.g. `"open whatsapp"` launches the installed native WhatsApp app.)*
 
 ### 1b. Optional Loopback Companion Server (Legacy Browser Preview)

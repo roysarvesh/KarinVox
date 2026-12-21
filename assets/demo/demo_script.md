@@ -59,7 +59,7 @@
 
 ## Scene 6 (`00:52–01:00`) — Open-Source CTA
 - **On-Screen Visual Cues:**
-  - End card with GitHub repo **`github.com/roysarvesh/KairnVox`** (`MIT / Apache-2.0`).
-  - Turnkey installer badges: **Linux · Windows · macOS**.
+  - End card with GitHub repo **`github.com/roysarvesh/KarinVox`** (`MIT / Apache-2.0`).
+  - Turnkey installer badges: **Linux (Verified) · Windows & macOS (Open Beta)**.
 - **Voiceover:**
-  > KarinVox is open-source under MIT and Apache-2.0 on GitHub, with turnkey installers for Linux, Windows, and macOS.
+  > KarinVox is open-source under MIT and Apache-2.0 on GitHub, verified on Linux with Open Beta installers for Windows and macOS.

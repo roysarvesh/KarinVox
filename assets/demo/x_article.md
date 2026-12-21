@@ -13,7 +13,7 @@
 > - `0.75s` VAD auto-stop & compound app actions across 264 apps
 > - `Double-Esc <= 400ms` kill switch + local `~/.localdive/audit.jsonl`
 >
-> MIT / Apache-2.0 on GitHub: `github.com/roysarvesh/KairnVox`
+> MIT / Apache-2.0 on GitHub: `github.com/roysarvesh/KarinVox`
 
 ---
 
@@ -41,9 +41,9 @@ KarinVox ships as a lightweight, native **PyQt5 floating Command Bar** (`640px` 
 
 Desktop workflows are messy—especially on Linux, where apps live across package managers. KarinVox `v1.6.0` resolves commands across **264 curated + live-discovered applications**, supporting:
 
-- **Linux / Ubuntu:** APT, Snap, and Flatpak
-- **Windows**
-- **macOS**
+- **Linux / Ubuntu (Verified Live):** APT, Snap, and Flatpak
+- **Windows (Open Beta):** Start Menu, Registry, and `Get-StartApps`
+- **macOS (Open Beta):** `/Applications`, `/System/Applications`, and `~/Applications`
 
 ---
 
@@ -62,6 +62,6 @@ Giving an agent control over your desktop requires hard guardrails that live loc
 
 KarinVox `v1.6.0` is dual-licensed under **MIT / Apache-2.0** with turnkey installers for **Linux, Windows, and macOS**.
 
-- **Source & Installers:** `github.com/roysarvesh/KairnVox`
+- **Source & Installers:** `github.com/roysarvesh/KarinVox`
 
 If you want a fast, inspectable, offline-first desktop agent that stays on your hardware, give `v1.6.0` a spin and open an issue with what you build.
