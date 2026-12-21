@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to **LocalDive** are documented in this file.
+
+## [1.0.0] - 2026-12-21
+
+### Added
+- **Locked Contracts (`core-contracts`, `packages/contracts`):** `GroundingAction`, `DisplayTopology`, `IpcEventEnvelope`, `ModelManifest` JSON Schemas, TypeScript types, `coordinates.mjs`, and `LocalDiveError`.
+- **OS Capture & Input (`crates/os-capture-input`):** Cross-platform traits (`ScreenCapturer`, `AudioCapturer`, `InputInjector`, `PermissionChecker`, `AccessibilityProvider`), macOS/Windows/Linux platform modules, Smart 8×8 Tile Frame-Diffing, pre-inference Privacy Curtain redaction, and deterministic headless CI mocks.
+- **Safety Guard (`crates/safety-guard`):** Strict loopback-only `AirGapGuard`, P0 `PromptInjectionFirewall` (UUIDv4 nonce envelopes, 9 adversarial pattern families, mode-escalation lock), atomic `<50ms` `KillSwitch` (`Double-Esc` ≤ 400ms + mouse takeover > 12px), and SHA-256 hash-chained `FlightRecorder`.
+- **Local Inference (`crates/local-inference`):** Loopback VLM adapters (`Ollama` `:11434`, `llama.cpp` `:8080`), STT (`whisper.cpp` `:8090`, `faster-whisper` `:8091`), offline TTS (`Piper`, `espeak-ng`), and Two-Tier VLM + A11y hybrid router.
+- **Desktop Overlay UI (`apps/desktop`):** Tauri v2 dual-window shell (`command-bar` + click-through `overlay`), zero-CDN offline CSP UI, Ghost Preview risk badges, PTT waveform indicator, Privacy Curtain toggle, Offline First-Run Setup Wizard, and local Flight Recorder drawer.
+- **QA, Air-Gap & Release Packaging:** Zero-dependency Node (`16/16`) and Python (`11/11`) test suites, `scripts/airgap_audit.py` (`0 violations`), offline setup scripts (`setup_offline.sh`, `setup_offline.ps1`), GitHub Actions CI + 6-target release workflow (`SHA256SUMS.txt`), and `RUNBOOK.md`.
+- **Documentation:** Root `README.md`, `CHANGELOG.md`, `.gitignore`, `crates/README.md`, `apps/desktop/README.md`, and `models/README.md`.
+
+### Security
+- Hardened `data_exfiltration` and `destructive_command_injection` regexes in `crates/safety-guard/src/injection.rs` to catch quantified exfiltration phrases and `rm -rf /`, `rm -rf /etc`, `rm -rf / --no-preserve-root`, and `format c:`.
+- Hardened JS `assertLoopbackEndpoint` in `apps/desktop/src/ipc-bridge.js` to enforce `http://` only and block `@` userinfo, percent-encoding, trailing dots, and hex/octal/integer IP literals.
+- Aligned `models/MANIFEST.sha256.json` (`packs` schema) and `whisper.cpp` loopback port (`:8090`) across backend and frontend.

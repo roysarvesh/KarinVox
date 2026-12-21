@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:*; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>LocalDive — Offline Overlay</title>
+    <link rel="stylesheet" href="src/styles.css" />
+  </head>
+  <body data-window="auto" data-mode="POINT_ONLY">
+    <!-- Fullscreen Transparent Click-Through Overlay Layer -->
+    <div id="overlay-layer" aria-label="Grounding overlay layer">
+      <canvas id="overlay-canvas" aria-hidden="true"></canvas>
+
+      <!-- Ghost Preview Floating Callout (pointer-events auto only when active) -->
+      <section
+        id="ghost-card"
+        class="ghost-card hidden"
+        role="region"
+        aria-label="Ghost Preview action card"
+        aria-live="polite"
+      >
+        <div class="ghost-card-header">
+          <div class="ghost-badges">
+            <span id="ghost-risk-badge" class="risk-badge risk-safe">SAFE_READ</span>
+            <span id="ghost-source-badge" class="chip chip-muted">hybrid</span>
+            <span id="ghost-confidence" class="chip chip-mono">94%</span>
+          </div>
+          <span id="ghost-action-kind" class="ghost-action-kind">HIGHLIGHT</span>
+        </div>
+
+        <p id="ghost-reasoning" class="ghost-reasoning">Ready.</p>
+
+        <div id="ghost-payload-row" class="ghost-payload hidden">
+          <span class="ghost-payload-label">Payload</span>
+          <code id="ghost-payload-text"></code>
+        </div>
+
+        <div class="ghost-coords">
+          <span id="ghost-coord-norm" class="mono">norm (0.000, 0.000)</span>
+          <span id="ghost-coord-phys" class="mono">phys (0, 0)</span>
+          <span id="ghost-coord-display" class="mono">display-0</span>
+        </div>
+
+        <div id="ghost-confirm-row" class="ghost-actions">
+          <button id="ghost-confirm-btn" type="button" class="btn btn-confirm">
+            Confirm Action
+          </button>
+          <button id="ghost-cancel-btn" type="button" class="btn btn-secondary">
+            Cancel
+          </button>
+        </div>
+      </section>
+
+      <!-- Crimson Kill-Switch Aborted Banner -->
+      <div
+        id="killswitch-banner"
+        class="killswitch-banner hidden"
+        role="alert"
+        aria-live="assertive"
+      >
+        <div class="killswitch-banner-inner">
+          <span class="ks-dot" aria-hidden="true"></span>
+          <div class="ks-text">
+            <strong>KILL SWITCH ENGAGED — ALL ACTIONS ABORTED</strong>
+            <span id="killswitch-meta" class="mono">double_esc · cleared in 1.2ms</span>
+          </div>
+          <button id="killswitch-reset-btn" type="button" class="btn btn-xs btn-ghost-light">
+            Reset Safe Mode
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Collapsed Quick-Toggle Pill (shown when command bar hidden via Cmd/Ctrl+Shift+Space) -->
+    <button
+      id="collapsed-pill"
+      class="collapsed-pill hidden"
+      type="button"
+      aria-label="Show LocalDive command bar"
+      title="Show command bar (Cmd/Ctrl+Shift+Space)"
+    >
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>LocalDive</span>
+      <kbd>⇧⌘Space</kbd>
+    </button>
+
+    <!-- Floating Dark-Glassmorphism Command Bar -->
+    <header id="command-bar-shell" class="command-bar-shell" role="banner">
+      <div id="command-bar" class="command-bar glass-panel" role="region" aria-label="LocalDive Command Bar">
+        <!-- Top Status Strip / Drag Handle -->
+        <div class="cmd-topbar" id="cmd-drag-handle" title="Drag to reposition command bar">
+          <div class="cmd-brand">
+            <svg class="brand-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <defs>
+                <linearGradient id="ld-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#38bdf8" />
+                  <stop offset="100%" stop-color="#6366f1" />
+                </linearGradient>
+              </defs>
+              <circle cx="12" cy="12" r="9" fill="none" stroke="url(#ld-grad)" stroke-width="2" />
+              <circle cx="12" cy="12" r="3.2" fill="#38bdf8" />
+              <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" stroke="url(#ld-grad)" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <span class="brand-title">LocalDive</span>
+            <span id="airgap-badge" class="status-pill pill-emerald" title="All requests restricted to 127.0.0.1 / ::1 / localhost">
+              <span class="dot"></span>
+              AIR-GAPPED
+            </span>
+            <span id="runtime-badge" class="status-pill pill-slate">OFFLINE PREVIEW</span>
+          </div>
+
+          <div class="cmd-topbar-right">
+            <!-- Multi-monitor selector -->
+            <label class="sr-only" for="display-select">Active display</label>
+            <select id="display-select" class="display-select mono" title="Select target display">
+              <option value="display-0">display-0 (2560×1440 @2x)</option>
+            </select>
+
+            <!-- Privacy Curtain Shield Toggle -->
+            <button
+              id="privacy-btn"
+              type="button"
+              class="icon-pill active-emerald"
+              aria-pressed="true"
+              title="Toggle Pre-Inference Privacy Curtain (black-boxes password &amp; sensitive regions)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <path
+                  d="M12 3l7 3v5c0 5-3.4 8.8-7 10-3.6-1.2-7-5-7-10V6l7-3z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linejoin="round"
+                />
+                <path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span id="privacy-label">CURTAIN</span>
+            </button>
+
+            <!-- Flight Recorder Toggle -->
+            <button
+              id="recorder-btn"
+              type="button"
+              class="icon-pill"
+              aria-expanded="false"
+              aria-controls="flight-recorder"
+              title="Toggle Local-Only Session Flight Recorder"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <span>LOG</span>
+              <span id="recorder-count" class="count-badge">0</span>
+            </button>
+
+            <!-- Setup Wizard Toggle -->
+            <button
+              id="wizard-btn"
+              type="button"
+              class="icon-pill"
+              aria-haspopup="dialog"
+              aria-controls="setup-wizard"
+              title="Open Offline First-Run Setup Wizard"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" />
+                <path
+                  d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                />
+              </svg>
+              <span>SETUP</span>
+            </button>
+
+            <!-- Manual Kill Switch Trigger -->
+            <button
+              id="killswitch-btn"
+              type="button"
+              class="icon-pill pill-kill"
+              title="Instant Kill Switch (or press Esc twice within 400ms)"
+            >
+              <span>2×ESC</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Prompt Row -->
+        <form id="prompt-form" class="prompt-row" autocomplete="off">
+          <!-- Mode Toggle: Default POINT_ONLY -->
+          <div class="mode-toggle" role="radiogroup" aria-label="Execution mode">
+            <button
+              id="mode-point-btn"
+              type="button"
+              class="mode-btn active"
+              role="radio"
+              aria-checked="true"
+              data-mode="POINT_ONLY"
+              title="Safe default: highlight targets and show Ghost Preview without clicking"
+            >
+              POINT_ONLY
+            </button>
+            <button
+              id="mode-act-btn"
+              type="button"
+              class="mode-btn mode-btn-act"
+              role="radio"
+              aria-checked="false"
+              data-mode="ACT"
+              title="Allow local input actions (DESTRUCTIVE_CONFIRM still requires explicit approval)"
+            >
+              ACT
+            </button>
+          </div>
+
+          <div class="prompt-input-wrap">
+            <label class="sr-only" for="prompt-input">Describe a UI element or action</label>
+            <input
+              id="prompt-input"
+              type="text"
+              placeholder="Ask LocalDive to find or guide an element on screen…"
+              spellcheck="false"
+              enterkeyhint="go"
+            />
+            <button id="prompt-clear-btn" type="button" class="input-clear hidden" aria-label="Clear prompt">
+              ×
+            </button>
+          </div>
+
+          <!-- PTT Microphone Button + Live Waveform -->
+          <button
+            id="ptt-btn"
+            type="button"
+            class="ptt-btn"
+            aria-pressed="false"
+            aria-label="Toggle Push-to-Talk voice input"
+            title="Push-to-Talk (local whisper.cpp on 127.0.0.1)"
+          >
+            <svg class="mic-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2" />
+              <path d="M5 11a7 7 0 0014 0M12 18v3M8 21h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <span id="ptt-waveform" class="waveform" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </span>
+          </button>
+
+          <button id="prompt-submit-btn" type="submit" class="btn btn-primary submit-btn" aria-label="Submit prompt">
+            <span>Run</span>
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <path d="M5 12h14M13 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </form>
+
+        <!-- ACT Mode Warning Banner -->
+        <div id="act-warning-banner" class="act-warning hidden" role="status" aria-live="polite">
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M12 3l10 18H2L12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+            <path d="M12 9v5M12 17h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+          <span>
+            <strong>ACT mode armed:</strong> Local input injection enabled. <code>DESTRUCTIVE_CONFIRM</code> actions always pause for Ghost Preview approval. Press <strong>Esc twice</strong> (&lt;400ms) to abort immediately.
+          </span>
+        </div>
+
+        <!-- Bottom Status & Offline Quick Actions -->
+        <div class="cmd-footer">
+          <div class="pipeline-status" aria-live="polite">
+            <span id="pipeline-dot" class="pipe-dot idle" aria-hidden="true"></span>
+            <span id="pipeline-stage" class="pipe-stage mono">IDLE</span>
+            <span id="pipeline-msg" class="pipe-msg">Default-safe POINT_ONLY active · Local loopback only</span>
+          </div>
+
+          <div class="quick-chips" aria-label="Quick local grounding examples">
+            <button type="button" class="quick-chip" data-prompt="Highlight the Settings button">Settings</button>
+            <button type="button" class="quick-chip" data-prompt="Type hello into the search box">Type search</button>
+            <button type="button" class="quick-chip quick-chip-danger" data-prompt="Delete temporary cache folder">Delete test</button>
+          </div>
+        </div>
+
+        <!-- PTT Transcript Bar -->
+        <div id="ptt-transcript" class="ptt-transcript hidden" role="status" aria-live="polite">
+          <span class="chip chip-mono">whisper.cpp</span>
+          <span id="ptt-transcript-text">Listening locally…</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Local-Only Session Flight Recorder Drawer -->
+    <aside
+      id="flight-recorder"
+      class="drawer glass-panel hidden"
+      aria-label="Local-Only Session Flight Recorder"
+      aria-hidden="true"
+    >
+      <div class="drawer-header">
+        <div>
+          <h2 class="drawer-title">Flight Recorder</h2>
+          <p class="drawer-subtitle mono">~/.localdive/audit.jsonl</p>
+        </div>
+        <div class="drawer-header-actions">
+          <span class="status-pill pill-emerald" title="No analytics or remote logging">ZERO TELEMETRY</span>
+          <button id="recorder-close-btn" type="button" class="icon-close" aria-label="Close Flight Recorder">×</button>
+        </div>
+      </div>
+
+      <div class="drawer-filters" role="tablist" aria-label="Filter audit events">
+        <button type="button" class="filter-chip active" data-filter="all">All</button>
+        <button type="button" class="filter-chip" data-filter="highlight">Highlight</button>
+        <button type="button" class="filter-chip" data-filter="confirm">Confirm</button>
+        <button type="button" class="filter-chip" data-filter="killswitch">KillSwitch</button>
+        <button type="button" class="filter-chip" data-filter="privacy">Privacy</button>
+        <button type="button" class="filter-chip" data-filter="pipeline">Pipeline</button>
+      </div>
+
+      <ul id="recorder-list" class="recorder-list" aria-live="polite">
+        <li class="recorder-empty">No events recorded yet. Submit a prompt or toggle a control.</li>
+      </ul>
+
+      <div class="drawer-footer">
+        <button id="recorder-export-btn" type="button" class="btn btn-xs btn-secondary">Export .jsonl</button>
+        <button id="recorder-clear-btn" type="button" class="btn btn-xs btn-ghost">Clear View</button>
+      </div>
+    </aside>
+
+    <!-- Offline First-Run Setup Wizard Modal -->
+    <div id="setup-wizard-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+      <div
+        id="setup-wizard"
+        class="modal glass-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wizard-title"
+      >
+        <div class="modal-header">
+          <div>
+            <h2 id="wizard-title" class="modal-title">Offline First-Run Setup Wizard</h2>
+            <p class="modal-subtitle">
+              100% air-gapped local runtime inspection — zero downloads, zero cloud keys, zero telemetry.
+            </p>
+          </div>
+          <button id="wizard-close-btn" type="button" class="icon-close" aria-label="Close Setup Wizard">×</button>
+        </div>
+
+        <div class="wizard-tabs" role="tablist" aria-label="Setup sections">
+          <button type="button" class="wizard-tab active" role="tab" aria-selected="true" data-tab="endpoints">
+            Local Models &amp; Hardware
+          </button>
+          <button type="button" class="wizard-tab" role="tab" aria-selected="false" data-tab="integrity">
+            SHA-256 Integrity
+          </button>
+          <button type="button" class="wizard-tab" role="tab" aria-selected="false" data-tab="permissions">
+            OS Permissions
+          </button>
+          <button type="button" class="wizard-tab" role="tab" aria-selected="false" data-tab="displays">
+            Displays &amp; Hotkeys
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <!-- Tab 1: Endpoints & Hardware Advisor -->
+          <section class="wizard-panel" data-panel="endpoints">
+            <div class="section-grid">
+              <div class="subcard">
+                <div class="subcard-head">
+                  <h3>Hardware Advisor</h3>
+                  <span id="hw-tier-badge" class="chip chip-cyan mono">balanced-8gb</span>
+                </div>
+                <div class="hw-metrics">
+                  <div>
+                    <span class="metric-label">System RAM</span>
+                    <strong id="hw-ram" class="metric-value mono">-- GB</strong>
+                  </div>
+                  <div>
+                    <span class="metric-label">GPU VRAM</span>
+                    <strong id="hw-vram" class="metric-value mono">-- GB</strong>
+                  </div>
+                </div>
+                <div class="tier-cards" id="tier-cards">
+                  <div class="tier-card" data-tier="eco-cpu">
+                    <strong>eco-cpu</strong>
+                    <span>CPU / &lt;6GB VRAM</span>
+                    <small>A11y-first + tiny quant VLM</small>
+                  </div>
+                  <div class="tier-card" data-tier="balanced-8gb">
+                    <strong>balanced-8gb</strong>
+                    <span>8–12GB VRAM</span>
+                    <small>Hybrid VLM + A11y fusion</small>
+                  </div>
+                  <div class="tier-card" data-tier="pro-16gb">
+                    <strong>pro-16gb</strong>
+                    <span>16GB+ VRAM</span>
+                    <small>Full VLM + local STT/TTS</small>
+                  </div>
+                </div>
+              </div>
+
+              <div class="subcard">
+                <div class="subcard-head">
+                  <h3>Loopback Endpoints</h3>
+                  <button id="refresh-status-btn" type="button" class="btn btn-xs btn-secondary">Re-probe</button>
+                </div>
+                <ul id="endpoint-list" class="endpoint-list">
+                  <!-- Populated dynamically -->
+                </ul>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 2: SHA-256 Model Integrity -->
+          <section class="wizard-panel hidden" data-panel="integrity">
+            <div class="subcard">
+              <div class="subcard-head">
+                <div>
+                  <h3>Local Model Manifest Verification</h3>
+                  <p class="muted">Validates SHA-256 digests against offline <code>models/MANIFEST.sha256.json</code>.</p>
+                </div>
+                <button id="verify-models-btn" type="button" class="btn btn-primary btn-xs">
+                  Verify SHA-256
+                </button>
+              </div>
+              <div id="verify-summary" class="verify-summary muted mono">
+                Not verified in this session yet.
+              </div>
+              <div class="table-wrap">
+                <table class="model-table">
+                  <thead>
+                    <tr>
+                      <th>Model / Component</th>
+                      <th>Role</th>
+                      <th>Expected Digest</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="model-table-body">
+                    <tr>
+                      <td colspan="4" class="muted">Click "Verify SHA-256" to audit local model files.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 3: OS Permission Checklist -->
+          <section class="wizard-panel hidden" data-panel="permissions">
+            <div class="subcard">
+              <div class="subcard-head">
+                <h3>Runtime Capability Status</h3>
+                <span class="chip chip-muted mono">local only</span>
+              </div>
+              <ul id="perm-status-list" class="perm-list">
+                <!-- Populated dynamically -->
+              </ul>
+            </div>
+
+            <div class="os-checklist-grid">
+              <div class="subcard">
+                <h4>macOS</h4>
+                <ul class="checklist">
+                  <li>Screen Recording (CGDisplayStream / ScreenCaptureKit)</li>
+                  <li>Accessibility (AXUIElement &amp; global shortcuts)</li>
+                  <li>Input Monitoring (CGEvent injection in ACT mode)</li>
+                  <li>Microphone (optional, local whisper.cpp PTT)</li>
+                </ul>
+              </div>
+              <div class="subcard">
+                <h4>Windows</h4>
+                <ul class="checklist">
+                  <li>Per-Monitor DPI Awareness v2 (HiDPI mapping)</li>
+                  <li>UIPI integrity level awareness (elevated windows)</li>
+                  <li>UI Automation tree access (Tier 2 grounding)</li>
+                  <li>Audio capture permission (WASAPI loopback/mic)</li>
+                </ul>
+              </div>
+              <div class="subcard">
+                <h4>Linux (X11 / Wayland)</h4>
+                <ul class="checklist">
+                  <li>PipeWire / xdg-desktop-portal screencast (Wayland)</li>
+                  <li>X11 XShm capture or xdg-portal token</li>
+                  <li>libei / uinput / xdotool input permission</li>
+                  <li>AT-SPI2 accessibility bus enabled</li>
+                </ul>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 4: Displays & Hotkeys -->
+          <section class="wizard-panel hidden" data-panel="displays">
+            <div class="subcard">
+              <div class="subcard-head">
+                <h3>Multi-Monitor Coordinate Topology</h3>
+                <span id="virtual-bounds-badge" class="chip chip-mono">bounds: --</span>
+              </div>
+              <div id="topology-canvas" class="topology-canvas" aria-label="Display layout diagram"></div>
+              <ul id="display-detail-list" class="endpoint-list"></ul>
+            </div>
+
+            <div class="subcard">
+              <h3>Global Safety Shortcuts</h3>
+              <div class="shortcut-grid">
+                <div class="shortcut-item">
+                  <kbd>Cmd/Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd>
+                  <span>Toggle floating command bar</span>
+                </div>
+                <div class="shortcut-item shortcut-danger">
+                  <kbd>Esc</kbd> + <kbd>Esc</kbd> <span class="mono">(&lt;400ms)</span>
+                  <span>Atomic Kill Switch &amp; clear overlay</span>
+                </div>
+                <div class="shortcut-item">
+                  <kbd>Mouse &gt; 12px</kbd>
+                  <span>Human takeover reflex aborts ACT mode</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="modal-footer">
+          <span class="muted mono">Enforced invariant: loopback-only (127.0.0.1 / ::1 / localhost)</span>
+          <button id="wizard-done-btn" type="button" class="btn btn-primary btn-xs">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="src/ipc-bridge.js"></script>
+    <script src="src/main.js"></script>
+  </body>
+</html>

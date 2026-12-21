@@ -1,0 +1,49 @@
+# Rust / Tauri build outputs
+target/
+apps/desktop/src-tauri/target/
+apps/desktop/dist/
+*.rlib
+*.pdb
+
+# Node / frontend
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Large decoupled model weights (verified via models/MANIFEST.sha256.json)
+models/*.gguf
+models/*.bin
+models/*.onnx
+models/*.onnx.json
+models/*.safetensors
+models/*.pt
+models/*.pth
+models/packs/
+
+# Local runtime state & audit logs
+.localdive/
+*.jsonl
+
+# Release artifacts
+dist/
+release/
+*.dmg
+*.msi
+*.exe
+*.deb
+*.AppImage
+SHA256SUMS.txt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

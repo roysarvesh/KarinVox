@@ -1,0 +1,15 @@
+{
+  "name": "localdive-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LocalDive 100% offline Tauri v2 desktop shell and transparent Ghost Preview overlay UI.",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "check": "node --check src/ipc-bridge.js && node --check src/main.js"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

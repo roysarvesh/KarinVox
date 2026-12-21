@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "localdive://schemas/ipc-events.schema.json",
+  "title": "IpcEventEnvelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event", "timestamp_ms", "payload"],
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "overlay:render_action",
+        "overlay:clear",
+        "killswitch:triggered",
+        "ptt:transcript",
+        "pipeline:status",
+        "audit:entry"
+      ]
+    },
+    "timestamp_ms": { "type": "integer", "minimum": 0 },
+    "payload": { "type": "object" }
+  }
+}

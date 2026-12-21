@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at": "2026-12-21T05:21:00Z",
+  "packs": [
+    {
+      "id": "eco-cpu-placeholder-pin-on-offline-build",
+      "tier": "eco-cpu",
+      "min_ram_gb": 8,
+      "min_vram_gb": 0,
+      "total_size_mb": 2168,
+      "models": [
+        {
+          "role": "vlm",
+          "name": "qwen2.5-vl-3b-q4",
+          "filename": "qwen2.5-vl-3b-instruct-q4_k_m.gguf",
+          "runtime": "llama_cpp",
+          "size_mb": 1950,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000101"
+        },
+        {
+          "role": "stt",
+          "name": "whisper-base.en",
+          "filename": "ggml-base.en.bin",
+          "runtime": "whisper_cpp",
+          "size_mb": 148,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000102"
+        },
+        {
+          "role": "tts",
+          "name": "piper-en-lessac-low",
+          "filename": "en_US-lessac-low.onnx",
+          "runtime": "piper",
+          "size_mb": 70,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000103"
+        }
+      ]
+    },
+    {
+      "id": "balanced-8gb-placeholder-pin-on-offline-build",
+      "tier": "balanced-8gb",
+      "min_ram_gb": 16,
+      "min_vram_gb": 6,
+      "total_size_mb": 5276,
+      "models": [
+        {
+          "role": "vlm",
+          "name": "qwen2.5-vl-7b-q4",
+          "filename": "qwen2.5-vl-7b-instruct-q4_k_m.gguf",
+          "runtime": "ollama",
+          "size_mb": 4700,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000201"
+        },
+        {
+          "role": "stt",
+          "name": "whisper-small.en",
+          "filename": "ggml-small.en.bin",
+          "runtime": "whisper_cpp",
+          "size_mb": 466,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000202"
+        },
+        {
+          "role": "tts",
+          "name": "piper-en-lessac-medium",
+          "filename": "en_US-lessac-medium.onnx",
+          "runtime": "piper",
+          "size_mb": 110,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000203"
+        }
+      ]
+    },
+    {
+      "id": "pro-16gb-placeholder-pin-on-offline-build",
+      "tier": "pro-16gb",
+      "min_ram_gb": 32,
+      "min_vram_gb": 16,
+      "total_size_mb": 9840,
+      "models": [
+        {
+          "role": "vlm",
+          "name": "qwen2.5-vl-7b-q8",
+          "filename": "qwen2.5-vl-7b-instruct-q8_0.gguf",
+          "runtime": "ollama",
+          "size_mb": 8200,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000301"
+        },
+        {
+          "role": "stt",
+          "name": "whisper-medium.en",
+          "filename": "ggml-medium.en.bin",
+          "runtime": "whisper_cpp",
+          "size_mb": 1530,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000302"
+        },
+        {
+          "role": "tts",
+          "name": "piper-en-amy-medium",
+          "filename": "en_US-amy-medium.onnx",
+          "runtime": "piper",
+          "size_mb": 110,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000303"
+        }
+      ]
+    }
+  ]
+}

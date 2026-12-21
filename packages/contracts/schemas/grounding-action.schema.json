@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "localdive://schemas/grounding-action.schema.json",
+  "title": "GroundingAction",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "target_bbox",
+    "normalized_xy",
+    "display_id",
+    "confidence",
+    "reasoning",
+    "risk_tier",
+    "grounding_source",
+    "requires_confirmation",
+    "text_payload"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "highlight",
+        "click",
+        "double_click",
+        "right_click",
+        "type",
+        "scroll",
+        "hotkey",
+        "none"
+      ]
+    },
+    "target_bbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "y": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "w": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "h": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "normalized_xy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "y": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "display_id": { "type": "string", "minLength": 1 },
+    "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "reasoning": { "type": "string" },
+    "risk_tier": {
+      "type": "string",
+      "enum": ["SAFE_READ", "LOCAL_MUTATE", "DESTRUCTIVE_CONFIRM"]
+    },
+    "grounding_source": {
+      "type": "string",
+      "enum": ["vlm", "a11y_tree", "hybrid"]
+    },
+    "requires_confirmation": { "type": "boolean" },
+    "text_payload": { "type": ["string", "null"] }
+  }
+}

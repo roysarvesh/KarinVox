@@ -1,0 +1,16 @@
+{
+  "name": "localdive",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "100% offline, zero-telemetry, cross-platform AI screen-and-voice agent",
+  "scripts": {
+    "test:node": "node --test tests/test_coordinates.mjs tests/test_killswitch.mjs tests/test_pipeline_integration.mjs",
+    "test:py": "python3 -m unittest discover -s tests -p \"test_*.py\" -v",
+    "audit:airgap": "python3 scripts/airgap_audit.py",
+    "verify": "npm run test:node && npm run test:py && npm run audit:airgap"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "os-capture-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Enable platform-specific native capture/input backends when building on target OS toolchains.
+# Kept opt-in so headless CI builds cleanly everywhere without GUI/audio system libraries.
+native-macos = []
+native-windows = []
+native-linux = []
+
+[dependencies]
+core-contracts = { path = "../core-contracts" }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+
+# Optional native backend dependencies are gated by target OS and feature flags when wired in:
+# [target.'cfg(target_os = "macos")'.dependencies]
+#   - ScreenCaptureKit / CoreGraphics / CoreAudio / ApplicationServices (AXUIElement)
+# [target.'cfg(target_os = "windows")'.dependencies]
+#   - Windows.Graphics.Capture (DXGI) / WASAPI / SendInput / UIAutomation
+# [target.'cfg(target_os = "linux")'.dependencies]
+#   - PipeWire / XDG Desktop Portal / X11 / libei / ydotool / XTest / AT-SPI2
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

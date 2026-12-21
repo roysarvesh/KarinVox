@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "localdive://schemas/model-manifest.schema.json",
+  "title": "ModelManifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "packs"],
+  "properties": {
+    "schema_version": { "type": "string" },
+    "generated_at": { "type": "string" },
+    "packs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "tier",
+          "min_ram_gb",
+          "min_vram_gb",
+          "total_size_mb",
+          "models"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "tier": { "type": "string", "enum": ["eco-cpu", "balanced-8gb", "pro-16gb"] },
+          "min_ram_gb": { "type": "number", "minimum": 4 },
+          "min_vram_gb": { "type": "number", "minimum": 0 },
+          "total_size_mb": { "type": "number", "minimum": 1 },
+          "models": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role", "name", "filename", "runtime", "size_mb", "sha256"],
+              "properties": {
+                "role": { "type": "string", "enum": ["vlm", "stt", "tts", "fallback_ocr"] },
+                "name": { "type": "string" },
+                "filename": { "type": "string" },
+                "runtime": { "type": "string", "enum": ["ollama", "llama_cpp", "whisper_cpp", "faster_whisper", "piper", "espeak_ng"] },
+                "size_mb": { "type": "number", "minimum": 1 },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "productName": "LocalDive",
+  "version": "1.0.0",
+  "identifier": "org.localdive.desktop",
+  "build": {
+    "frontendDist": "../"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:*; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'",
+      "dangerousDisableAssetCspModification": false
+    },
+    "windows": [
+      {
+        "label": "command-bar",
+        "title": "LocalDive Command Bar",
+        "url": "index.html?window=command-bar",
+        "width": 860,
+        "height": 290,
+        "minWidth": 620,
+        "minHeight": 180,
+        "resizable": false,
+        "fullscreen": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": false,
+        "shadow": false,
+        "center": true,
+        "visible": true,
+        "focus": true
+      },
+      {
+        "label": "overlay",
+        "title": "LocalDive Overlay Canvas",
+        "url": "index.html?window=overlay",
+        "fullscreen": true,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "ignoreCursorEvents": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "shadow": false,
+        "visible": true,
+        "focus": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "msi", "nsis", "deb", "appimage"],
+    "shortDescription": "100% offline local-first desktop visual guidance and safe automation overlay.",
+    "longDescription": "LocalDive keeps all vision, speech, and grounding inference strictly on loopback (127.0.0.1). Model weights are never bundled in the installer (<50MB shell).",
+    "category": "Utility",
+    "resources": [],
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": []
+      }
+    }
+  },
+  "plugins": {
+    "globalShortcut": {}
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "localdive://schemas/display-topology.schema.json",
+  "title": "DisplayTopology",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["displays", "virtual_bounds"],
+  "properties": {
+    "displays": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "origin_x",
+          "origin_y",
+          "physical_width",
+          "physical_height",
+          "scale_factor",
+          "is_primary"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "origin_x": { "type": "integer" },
+          "origin_y": { "type": "integer" },
+          "physical_width": { "type": "integer", "minimum": 1 },
+          "physical_height": { "type": "integer", "minimum": 1 },
+          "scale_factor": { "type": "number", "exclusiveMinimum": 0.0 },
+          "is_primary": { "type": "boolean" }
+        }
+      }
+    },
+    "virtual_bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_x", "min_y", "max_x", "max_y"],
+      "properties": {
+        "min_x": { "type": "integer" },
+        "min_y": { "type": "integer" },
+        "max_x": { "type": "integer" },
+        "max_y": { "type": "integer" }
+      }
+    }
+  }
+}
