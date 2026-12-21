@@ -2,6 +2,13 @@
 
 All notable changes to **LocalDive** are documented in this file.
 
+## [1.3.0] - 2026-12-21
+
+### Added
+- **Native PyQt5 Desktop App (`apps/native/`):** Zero-browser floating always-on-top Command Bar (`karinvox_app.py`), fullscreen transparent click-through overlay (`overlay_window.py`), system tray icon (`QSystemTrayIcon`), native `DESTRUCTIVE_CONFIRM` modal (`QMessageBox`), and headless `--self-test` mode.
+- **Core Native Engine (`apps/native/core_engine.py`):** Opensky-style deterministic local verbs (`open`, `scroll`, `type`, `click`, `highlight`, `label`, `stop`), offline `faster-whisper` (`base.en`, `local_files_only=True`) + `arecord` RMS/peak dBFS & VAD, `mss` screen capture, gated `python-xlib` X11 injection, loopback-only `LocalOllamaPlanner`, `PromptInjectionFirewall`, `Double-Esc <= 400ms` `KillSwitch`, `PrivacyCurtain`, and `FlightRecorder`.
+- **Launcher & Packaging:** Added `scripts/launch_karinvox.sh`, `packaging/karinvox.desktop`, `apps/native/README.md`, and `tests/test_native_app.py`.
+
 ## [1.2.0] - 2026-12-21
 
 ### Changed

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KarinVox
+GenericName=Offline AI Screen & Voice Agent
+Comment=100% offline, zero-telemetry native desktop screen-and-voice assistant
+Exec=/home/pranjal/.gemini/antigravity/scratch/localdive/scripts/launch_karinvox.sh
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=voice;ai;offline;assistant;desktop;
+StartupNotify=false

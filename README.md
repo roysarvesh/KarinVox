@@ -1,6 +1,6 @@
 # KarinVox (formerly LocalDive / KairnVox)
 
-**Version:** `v1.2.0` · **License:** MIT OR Apache-2.0 · **Status:** 100% Offline · Zero Telemetry · Air-Gapped Ready
+**Version:** `v1.3.0` · **License:** MIT OR Apache-2.0 · **Status:** 100% Offline · Zero Telemetry · Air-Gapped Ready
 
 KarinVox is a cross-platform, offline-first desktop AI screen-and-voice agent built for **macOS** (`arm64`, `x86_64`), **Windows** (`x64`, `arm64`), and **Linux** (`x86_64`, `aarch64` on X11 and Wayland). All vision grounding, reasoning, speech-to-text (STT), and text-to-speech (TTS) route strictly to local loopback runtimes on `http://127.0.0.1` (`Ollama`, `llama.cpp`, `whisper.cpp`, `faster-whisper`, `Piper`, or `espeak-ng`).
 
@@ -61,7 +61,21 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for locked coordinate normaliza
 
 ## Quick Start & Verification
 
-### 1. Run KarinVox Locally (Real Loopback Server + Offline Voice-to-Action)
+### 1. Launch KarinVox Native Desktop App (Zero Browser Required — `v1.3.0`)
+Inspired by Opensky (`saadkamal/opensky`), **KarinVox** ships as a real native **PyQt5** floating desktop app with a transparent click-through overlay, system tray icon, local deterministic verbs (`open`, `scroll`, `type`, `click`, `highlight`, `label`, `stop`), offline `faster-whisper` (`base.en`, `local_files_only=True`) voice-to-action, `mss` screen capture, `python-xlib` X11 injection, and optional local `Ollama` (`127.0.0.1:11434`):
+
+```bash
+./scripts/launch_karinvox.sh
+```
+
+Headless verification (no display required):
+```bash
+python3 apps/native/karinvox_app.py --self-test
+```
+
+Desktop menu entry: [packaging/karinvox.desktop](packaging/karinvox.desktop). Full native guide: [apps/native/README.md](apps/native/README.md).
+
+### 1b. Optional Loopback Companion Server (Legacy Browser Preview)
 Starts the real loopback server on `http://127.0.0.1:4173/` with live microphone detection (`arecord` / `getUserMedia`), real RMS/peak dBFS + VAD meter, clip playback, in-process offline `faster-whisper` (`tiny.en`/`base.en`, `local_files_only=True`), and local `Ollama` routing (zero cloud calls, zero fake transcripts). `scripts/localdive_server.py` is kept as a compatibility alias.
 
 ```bash
