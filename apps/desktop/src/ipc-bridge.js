@@ -384,6 +384,19 @@
     const payload = args || {};
     switch (cmd) {
       case "get_system_status":
+        if (typeof fetch === "function" && typeof window !== "undefined" && window.location?.origin?.startsWith("http://127.0.0.1")) {
+          try {
+            const resp = await fetch("/api/status", { cache: "no-store" });
+            if (resp.ok) {
+              const live = await resp.json();
+              demoState.mode = live.mode || demoState.mode;
+              demoState.kill_switch_engaged = Boolean(live.kill_switch_engaged);
+              return live;
+            }
+          } catch {
+            // Fall through to honest local fallback
+          }
+        }
         return {
           mode: demoState.mode,
           kill_switch_engaged: demoState.kill_switch_engaged,
@@ -405,6 +418,13 @@
         demoState.mode = nextMode;
         if (payload.reset_kill_switch === true || nextMode === "POINT_ONLY") {
           demoState.kill_switch_engaged = false;
+        }
+        if (typeof fetch === "function" && typeof window !== "undefined" && window.location?.origin?.startsWith("http://127.0.0.1")) {
+          fetch("/api/state/mode", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: nextMode }),
+          }).catch(() => {});
         }
         recordDemoAudit("pipeline", `Execution mode set to ${nextMode}`, {
           mode: nextMode,
@@ -458,7 +478,27 @@
           return null;
         }
 
-        const action = deterministicActionForPrompt(promptText, displayId);
+        let action = null;
+        if (typeof fetch === "function" && typeof window !== "undefined" && window.location?.origin?.startsWith("http://127.0.0.1")) {
+          try {
+            const resp = await fetch("/api/command", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ prompt: promptText, display_id: displayId, mode: demoState.mode }),
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              if (data.ok && data.action) {
+                action = enforceExecutionMode(data.action, demoState.mode);
+              }
+            }
+          } catch {
+            // Fall through to deterministic local policy router
+          }
+        }
+        if (!action) {
+          action = deterministicActionForPrompt(promptText, displayId);
+        }
         demoState.pending_action = action;
 
         emitLocalEvent("overlay:render_action", action);
@@ -492,24 +532,40 @@
           emitLocalEvent("ptt:transcript", {
             active: true,
             partial: true,
-            text: "Listening locally via whisper.cpp (127.0.0.1:8090/inference)…",
+            text: "Checking local offline STT engine (whisper.cpp :8090 / faster-whisper :8091)…",
           });
-          recordDemoAudit("pipeline", "PTT microphone opened (local whisper.cpp)", {});
-          demoState.ptt_timer = setTimeout(() => {
-            if (!demoState.ptt_active) return;
-            emitLocalEvent("ptt:transcript", {
-              active: true,
-              partial: false,
-              text: "Highlight the Settings button",
-            });
-          }, 1200);
+          recordDemoAudit("pipeline", "PTT requested — checking local offline STT", {});
+
+          let sttMsg = "No offline STT model loaded yet. Use MIC TEST to verify your voice, or start local whisper.cpp (:8090) / faster-whisper (:8091).";
+          if (typeof fetch === "function" && typeof window !== "undefined" && window.location?.origin?.startsWith("http://127.0.0.1")) {
+            try {
+              const resp = await fetch("/api/stt/transcribe", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({}),
+              });
+              const data = await resp.json();
+              if (data && data.message) {
+                sttMsg = data.message;
+              }
+            } catch {
+              // Keep honest offline STT message
+            }
+          }
+
+          emitLocalEvent("ptt:transcript", {
+            active: true,
+            partial: true,
+            text: sttMsg,
+          });
+          recordDemoAudit("pipeline", "No offline STT engine running; zero fake transcript emitted", {});
         } else {
           emitLocalEvent("ptt:transcript", {
             active: false,
             partial: false,
             text: "",
           });
-          recordDemoAudit("pipeline", "PTT microphone closed", {});
+          recordDemoAudit("pipeline", "PTT closed", {});
         }
         return { active: demoState.ptt_active };
       }
@@ -542,22 +598,38 @@
           return { executed: false, cancelled: true };
         }
 
+        let serverMsg = null;
+        let serverExecuted = false;
+        if (typeof fetch === "function" && typeof window !== "undefined" && window.location?.origin?.startsWith("http://127.0.0.1")) {
+          try {
+            const resp = await fetch("/api/action/execute", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ mode: demoState.mode, approved: true, action: current }),
+            });
+            const data = await resp.json();
+            serverExecuted = Boolean(data.executed);
+            serverMsg = data.message || null;
+          } catch {
+            // Fall through
+          }
+        }
         const simulated = demoState.mode === "POINT_ONLY";
         emitLocalEvent("overlay:clear", { reason: "confirmed" });
         emitLocalEvent("pipeline:status", {
           stage: "IDLE",
-          message: simulated
-            ? `Confirmed preview only (POINT_ONLY prevented OS click).`
-            : `Executed ${current.action} on ${current.display_id} (${current.risk_tier}).`,
+          message:
+            serverMsg ||
+            (simulated
+              ? "Confirmed preview only (POINT_ONLY prevented OS click)."
+              : `No OS input injector connected; no click was faked (${current.risk_tier}).`),
         });
         recordDemoAudit(
           "confirm",
-          simulated
-            ? `Acknowledged ${current.risk_tier} preview (POINT_ONLY safe)`
-            : `Confirmed & executed ${current.action} (${current.risk_tier})`,
-          { action: current.action, approved: true, simulated }
+          serverMsg || `Acknowledged ${current.risk_tier} (${simulated ? "POINT_ONLY safe" : "awaiting OS injector"})`,
+          { action: current.action, approved: true, executed: serverExecuted }
         );
-        return { executed: !simulated, simulated, action: current };
+        return { executed: serverExecuted, simulated, action: current, message: serverMsg };
       }
 
       case "trigger_kill_switch": {
@@ -572,6 +644,13 @@
         }
         demoState.ptt_active = false;
 
+        if (typeof fetch === "function" && typeof window !== "undefined" && window.location?.origin?.startsWith("http://127.0.0.1")) {
+          fetch("/api/state/killswitch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ engaged: engage }),
+          }).catch(() => {});
+        }
         if (!engage) {
           demoState.kill_switch_engaged = false;
           demoState.mode = "POINT_ONLY";

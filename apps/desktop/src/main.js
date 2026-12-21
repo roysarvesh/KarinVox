@@ -1137,6 +1137,118 @@
     });
   }
 
+  function initVoiceSelfTest() {
+    const toggleBtn = $("voice-test-btn");
+    const panel = $("voice-test-panel");
+    const liveBtn = $("vt-live-btn");
+    const hostBtn = $("vt-host-btn");
+    const sttBtn = $("vt-stt-btn");
+    const badge = $("vt-vad-badge");
+    const dbReadout = $("vt-db-readout");
+    const meterFill = $("vt-meter-fill");
+    const meterTrack = meterFill ? meterFill.parentElement : null;
+    const msgEl = $("vt-status-msg");
+    const audioEl = $("vt-clip-audio");
+    const devNote = $("vt-device-note");
+    const wizardMicBtn = $("wizard-mic-test-btn");
+    const wizardDevicesEl = $("wizard-audio-devices");
+
+    if (!panel || typeof window.LocalDiveVoiceTester !== "function") return;
+
+    const tester = new window.LocalDiveVoiceTester((ev) => {
+      if (typeof ev.levelPct === "number" && meterFill) {
+        meterFill.style.width = `${ev.levelPct}%`;
+        if (meterTrack) meterTrack.setAttribute("aria-valuenow", String(ev.levelPct));
+      }
+      if (dbReadout && typeof ev.peakDbfs === "number") {
+        dbReadout.textContent = `Peak: ${ev.peakDbfs <= -95 ? "--" : ev.peakDbfs.toFixed(1)} dBFS`;
+      }
+      if (badge) {
+        badge.textContent = ev.status === "VOICE_DETECTED" ? "Voice Detected!" : (ev.status || "IDLE");
+        badge.className =
+          ev.status === "VOICE_DETECTED"
+            ? "status-pill pill-emerald mono"
+            : ev.status === "ERROR"
+              ? "status-pill pill-danger mono"
+              : "chip chip-muted mono";
+      }
+      if (msgEl && ev.message) msgEl.textContent = ev.message;
+      if (liveBtn) liveBtn.textContent = ev.active ? "Stop Mic Test" : "Start Live Mic";
+      if (audioEl && ev.clipUrl) {
+        audioEl.src = ev.clipUrl;
+        audioEl.classList.remove("hidden");
+      }
+    });
+
+    async function refreshDevices() {
+      const res = await tester.fetchAudioDevices();
+      const summary = res && res.note ? res.note : "No host audio devices probed.";
+      if (devNote) devNote.textContent = summary;
+      if (wizardDevicesEl) wizardDevicesEl.textContent = summary;
+    }
+
+    function openPanel() {
+      panel.classList.remove("hidden");
+      if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+      refreshDevices();
+    }
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        const isHidden = panel.classList.contains("hidden");
+        if (isHidden) {
+          openPanel();
+        } else {
+          tester.stopLiveTest();
+          panel.classList.add("hidden");
+          toggleBtn.setAttribute("aria-expanded", "false");
+        }
+      });
+    }
+
+    if (wizardMicBtn) {
+      wizardMicBtn.addEventListener("click", () => {
+        const wizClose = $("wizard-close-btn");
+        if (wizClose) wizClose.click();
+        openPanel();
+      });
+    }
+
+    if (liveBtn) {
+      liveBtn.addEventListener("click", () => {
+        if (tester.active) {
+          tester.stopLiveTest();
+        } else {
+          tester.startLiveTest();
+        }
+      });
+    }
+
+    if (hostBtn) {
+      hostBtn.addEventListener("click", () => {
+        tester.runHostMicTest(2);
+      });
+    }
+
+    if (sttBtn) {
+      sttBtn.addEventListener("click", async () => {
+        const res = await tester.checkOfflineStt();
+        if (msgEl) {
+          msgEl.textContent =
+            res && res.transcript
+              ? `Offline STT (${res.engine}): "${res.transcript}"`
+              : (res && res.message) || "No offline STT model loaded yet.";
+        }
+        addAuditEntry({
+          category: "pipeline",
+          summary: res && res.ok ? `STT ok (${res.engine})` : "STT check: no offline engine loaded",
+        });
+      });
+    }
+
+    refreshDevices();
+  }
+
   async function bootstrap() {
     els.runtimeBadge.textContent = ipc.isTauri ? "TAURI DESKTOP" : "OFFLINE PREVIEW";
     els.runtimeBadge.className = ipc.isTauri
@@ -1159,13 +1271,18 @@
 
       const status = await ipc.getSystemStatus();
       renderSystemStatus(status);
+      if (status && status.companion_online) {
+        els.runtimeBadge.textContent = "LIVE LOOPBACK";
+        els.runtimeBadge.className = "status-pill pill-emerald";
+      }
+      initVoiceSelfTest();
     } catch (err) {
       setPipelineStatus("ERROR", `Init error: ${err.message || err}`);
     }
 
     addAuditEntry({
       category: "pipeline",
-      summary: `LocalDive UI initialized (${ipc.isTauri ? "Tauri v2" : "Offline Standalone Preview"}) · POINT_ONLY default`,
+      summary: `KairnVox UI initialized (${ipc.isTauri ? "Tauri v2" : "Offline Loopback"}) · POINT_ONLY default`,
     });
   }
 

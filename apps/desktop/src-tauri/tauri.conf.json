@@ -1,5 +1,5 @@
 {
-  "productName": "LocalDive",
+  "productName": "KairnVox",
   "version": "1.0.0",
   "identifier": "org.localdive.desktop",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "command-bar",
-        "title": "LocalDive Command Bar",
+        "title": "KairnVox Command Bar",
         "url": "index.html?window=command-bar",
         "width": 860,
         "height": 290,

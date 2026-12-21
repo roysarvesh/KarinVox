@@ -8,7 +8,7 @@
       content="default-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:*; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"
     />
     <meta name="color-scheme" content="dark" />
-    <title>LocalDive — Offline Overlay</title>
+    <title>KairnVox — Offline AI Screen &amp; Voice Overlay</title>
     <link rel="stylesheet" href="src/styles.css" />
   </head>
   <body data-window="auto" data-mode="POINT_ONLY">
@@ -55,24 +55,24 @@
           </button>
         </div>
       </section>
+    </div>
 
-      <!-- Crimson Kill-Switch Aborted Banner -->
-      <div
-        id="killswitch-banner"
-        class="killswitch-banner hidden"
-        role="alert"
-        aria-live="assertive"
-      >
-        <div class="killswitch-banner-inner">
-          <span class="ks-dot" aria-hidden="true"></span>
-          <div class="ks-text">
-            <strong>KILL SWITCH ENGAGED — ALL ACTIONS ABORTED</strong>
-            <span id="killswitch-meta" class="mono">double_esc · cleared in 1.2ms</span>
-          </div>
-          <button id="killswitch-reset-btn" type="button" class="btn btn-xs btn-ghost-light">
-            Reset Safe Mode
-          </button>
+    <!-- Crimson Kill-Switch Aborted Banner (top-level stacking context above command bar) -->
+    <div
+      id="killswitch-banner"
+      class="killswitch-banner hidden"
+      role="alert"
+      aria-live="assertive"
+    >
+      <div class="killswitch-banner-inner">
+        <span class="ks-dot" aria-hidden="true"></span>
+        <div class="ks-text">
+          <strong>KILL SWITCH ENGAGED — ALL ACTIONS ABORTED</strong>
+          <span id="killswitch-meta" class="mono">double_esc · cleared in 1.2ms</span>
         </div>
+        <button id="killswitch-reset-btn" type="button" class="btn btn-xs btn-ghost-light">
+          Reset Safe Mode
+        </button>
       </div>
     </div>
 
@@ -81,17 +81,17 @@
       id="collapsed-pill"
       class="collapsed-pill hidden"
       type="button"
-      aria-label="Show LocalDive command bar"
+      aria-label="Show KairnVox command bar"
       title="Show command bar (Cmd/Ctrl+Shift+Space)"
     >
       <span class="brand-dot" aria-hidden="true"></span>
-      <span>LocalDive</span>
+      <span>KairnVox</span>
       <kbd>⇧⌘Space</kbd>
     </button>
 
     <!-- Floating Dark-Glassmorphism Command Bar -->
     <header id="command-bar-shell" class="command-bar-shell" role="banner">
-      <div id="command-bar" class="command-bar glass-panel" role="region" aria-label="LocalDive Command Bar">
+      <div id="command-bar" class="command-bar glass-panel" role="region" aria-label="KairnVox Command Bar">
         <!-- Top Status Strip / Drag Handle -->
         <div class="cmd-topbar" id="cmd-drag-handle" title="Drag to reposition command bar">
           <div class="cmd-brand">
@@ -106,7 +106,7 @@
               <circle cx="12" cy="12" r="3.2" fill="#38bdf8" />
               <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" stroke="url(#ld-grad)" stroke-width="1.8" stroke-linecap="round" />
             </svg>
-            <span class="brand-title">LocalDive</span>
+            <span class="brand-title">KairnVox</span>
             <span id="airgap-badge" class="status-pill pill-emerald" title="All requests restricted to 127.0.0.1 / ::1 / localhost">
               <span class="dot"></span>
               AIR-GAPPED
@@ -179,6 +179,22 @@
               <span>SETUP</span>
             </button>
 
+            <!-- Live Voice / Mic Self-Test Toggle -->
+            <button
+              id="voice-test-btn"
+              type="button"
+              class="icon-pill"
+              aria-expanded="false"
+              aria-controls="voice-test-panel"
+              title="Open Live Voice &amp; Microphone Self-Test (100% offline)"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                <path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3z" fill="none" stroke="currentColor" stroke-width="2" />
+                <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <span>MIC</span>
+            </button>
+
             <!-- Manual Kill Switch Trigger -->
             <button
               id="killswitch-btn"
@@ -224,7 +240,7 @@
             <input
               id="prompt-input"
               type="text"
-              placeholder="Ask LocalDive to find or guide an element on screen…"
+              placeholder="Ask KairnVox to find or guide an element on screen…"
               spellcheck="false"
               enterkeyhint="go"
             />
@@ -287,9 +303,33 @@
 
         <!-- PTT Transcript Bar -->
         <div id="ptt-transcript" class="ptt-transcript hidden" role="status" aria-live="polite">
-          <span class="chip chip-mono">whisper.cpp</span>
-          <span id="ptt-transcript-text">Listening locally…</span>
+          <span class="chip chip-mono">offline STT</span>
+          <span id="ptt-transcript-text">Checking local offline STT…</span>
         </div>
+
+        <!-- Live Offline Voice & Mic Self-Test Panel -->
+        <section id="voice-test-panel" class="voice-test-panel hidden" aria-label="Live Voice and Microphone Self-Test">
+          <div class="vt-head">
+            <div class="vt-title-row">
+              <strong>Live Voice Self-Test</strong>
+              <span id="vt-vad-badge" class="chip chip-muted mono">IDLE</span>
+              <span id="vt-db-readout" class="mono muted">Peak: -- dBFS</span>
+            </div>
+            <div class="vt-actions">
+              <button id="vt-live-btn" type="button" class="btn btn-primary btn-xs">Start Live Mic</button>
+              <button id="vt-host-btn" type="button" class="btn btn-secondary btn-xs">Host Mic (2s)</button>
+              <button id="vt-stt-btn" type="button" class="btn btn-secondary btn-xs">Check Offline STT</button>
+            </div>
+          </div>
+          <div class="vt-meter-track" role="progressbar" aria-label="Live microphone level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="vt-meter-fill" class="vt-meter-fill" style="width: 0%"></div>
+          </div>
+          <p id="vt-status-msg" class="vt-msg muted">
+            Speak to verify your microphone detects your voice locally (100% offline — zero cloud Web Speech API).
+          </p>
+          <audio id="vt-clip-audio" class="vt-audio hidden" controls preload="none"></audio>
+          <div id="vt-device-note" class="vt-device-note mono muted">Host mic devices: click "Host Mic (2s)" or open Setup Wizard.</div>
+        </section>
       </div>
     </header>
 
@@ -412,6 +452,19 @@
                 </ul>
               </div>
             </div>
+
+            <div class="subcard" style="margin-top: 12px">
+              <div class="subcard-head">
+                <div>
+                  <h3>Voice &amp; Microphone Self-Test</h3>
+                  <p class="muted">Verify real voice detection locally before running commands. Never sends audio to the cloud.</p>
+                </div>
+                <button id="wizard-mic-test-btn" type="button" class="btn btn-primary btn-xs">Open Voice Self-Test</button>
+              </div>
+              <div id="wizard-audio-devices" class="mono muted" style="font-size: 11px">
+                Probing local ALSA / PulseAudio capture devices…
+              </div>
+            </div>
           </section>
 
           <!-- Tab 2: SHA-256 Model Integrity -->
@@ -531,6 +584,7 @@
     </div>
 
     <script src="src/ipc-bridge.js"></script>
+    <script src="src/voice-tester.js"></script>
     <script src="src/main.js"></script>
   </body>
 </html>

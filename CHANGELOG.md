@@ -2,6 +2,20 @@
 
 All notable changes to **LocalDive** are documented in this file.
 
+## [1.1.0] - 2026-12-21
+
+### Changed
+- **Rebranded to KairnVox** (formerly LocalDive) across desktop UI (`apps/desktop/index.html`, `src/main.js`, `src-tauri/tauri.conf.json`), server banner, and READMEs.
+
+### Added
+- **Real Offline Loopback Companion Server (`scripts/localdive_server.py`):** Serves `apps/desktop/` strictly on `http://127.0.0.1:4173/` with `/api/status`, `/api/audio/devices`, `/api/audio/record` (`arecord` + RMS/peak dBFS/VAD), `/api/stt/transcribe` (in-process offline `faster-whisper` `base.en` with `local_files_only=True`, plus `whisper.cpp` `:8090` and `faster-whisper` `:8091` support), `/api/ollama/status`, `/api/command`, and `/api/action/execute` safety gates.
+- **Interactive Live Voice & Mic Self-Test (`apps/desktop/src/voice-tester.js`):** Real browser `getUserMedia` + Web Audio `AnalyserNode` live dB bar, Peak dBFS readout, `Voice Detected!` badge, `<audio>` clip playback, `Host Mic (2s)`, and `Check Offline STT` inside both the Command Bar (`MIC`) and Setup Wizard.
+
+### Fixed
+- Removed the simulated hardcoded `"Highlight the Settings button"` PTT transcript fallback from `apps/desktop/src/ipc-bridge.js`.
+- Fixed Kill-Switch alert banner occlusion by moving `#killswitch-banner` out of `#overlay-layer`'s stacking context to top-level `body` positioned cleanly at the bottom.
+- Fixed Command Bar header wrapping so all controls (`display-0`, `CURTAIN`, `LOG`, `SETUP`, `MIC`, `2×ESC`) stay on a single row.
+
 ## [1.0.0] - 2026-12-21
 
 ### Added
