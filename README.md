@@ -6,6 +6,14 @@ KarinVox is a cross-platform, offline-first desktop AI screen-and-voice agent bu
 
 ---
 
+## Demo Video & Launch Kit
+- **Demo Video (`1080p`, `66s`, synced voiceover + captions):** [assets/demo/karinvox_demo_v16.mp4](assets/demo/karinvox_demo_v16.mp4)
+- **Subtitles (`.srt`):** [assets/demo/karinvox_demo_v16.srt](assets/demo/karinvox_demo_v16.srt)
+- **Timecoded Script:** [assets/demo/demo_script.md](assets/demo/demo_script.md)
+- **X Launch Post & Article:** [assets/demo/x_article.md](assets/demo/x_article.md)
+
+---
+
 ## Core Safety & Standout Features
 
 ### P0 — Safety Invariants

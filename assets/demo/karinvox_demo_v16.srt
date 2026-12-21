@@ -1,0 +1,23 @@
+1
+00:00:00,000 --> 00:00:11,400
+Cloud desktop agents want your screen, your voice, and a monthly subscription. KarinVox v1.6.0 runs 100% offline, with zero internet and zero telemetry.
+
+2
+00:00:12,050 --> 00:00:21,794
+Launch the native PyQt5 Command Bar from your system tray: 640 pixels wide, with tiny.en pre-warmed locally and zero cloud round-trips.
+
+3
+00:00:22,444 --> 00:00:33,388
+Click Speak and say, Open WhatsApp. After 0.75 seconds of silence, VAD auto-stops and launches the native Snap app immediately, without yellow box clutter.
+
+4
+00:00:34,038 --> 00:00:44,862
+Hit New or Control-N to reset, then run a compound command: Open Chrome and search offline AI. KarinVox resolves across 264 curated and live-discovered apps.
+
+5
+00:00:45,512 --> 00:00:55,544
+Safety is built in: Close calculator triggers a destructive confirmation modal, Double-Escape kills execution within 400 milliseconds, and every action logs locally.
+
+6
+00:00:56,194 --> 00:01:05,410
+KarinVox is open-source under MIT and Apache-2.0 on GitHub, with turnkey installers for Linux, Windows, and macOS.
